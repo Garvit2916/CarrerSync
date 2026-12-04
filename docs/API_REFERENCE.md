@@ -8,7 +8,7 @@
 | **Base URL (local)** | `http://127.0.0.1:8099` |
 | **OpenAPI schema** | `GET /openapi.json` |
 | **Interactive docs** | `/docs` (Swagger UI) / `/redoc` (ReDoc) |
-| **Total routes** | 21 application endpoints (19 JSON operations in OpenAPI + `/` and `/dashboard`), plus 4 built-in docs routes and 2 static mounts |
+| **Total routes** | 23 application endpoints (21 JSON operations in OpenAPI + `/` and `/dashboard`), plus 4 built-in docs routes and 2 static mounts |
 
 ---
 
@@ -16,10 +16,18 @@
 
 ### 1.1 Authentication
 
-Most endpoints require no token: CareerSync is designed as a **single-user local tool**. Gmail and
-Google Calendar access is authorised out-of-band through `/auth/login`, which stores the resulting
-credentials encrypted on disk. The feature-layer routes are unauthenticated and must be
-network-restricted before any multi-user deployment.
+CareerSync uses **local email + password accounts**. Users open the public landing page (`/`),
+sign in or register at `/login`, and the API issues a server-side session in an `HttpOnly`,
+`SameSite=Lax` `session_id` cookie. No external OAuth/identity provider is contacted for web login.
+
+`AUTH_REQUIRED` defaults to `true`, so data and feature routes require a valid session; see
+[section 6.3](#63-session-enforcement). `GET /auth/me` and `GET /auth/status` always remain
+reachable so the UI can bootstrap identity state. Set `AUTH_REQUIRED=false` for a no-sign-in local
+demo.
+
+Passwords are salted and hashed with PBKDF2-HMAC-SHA256. Sessions live in the server process and
+are evicted on logout or expiry. The optional Gmail ingestion CLI consumes a pre-issued token file
+and is unrelated to dashboard authentication.
 
 ### 1.2 Content types
 
@@ -259,16 +267,88 @@ Performs the external write.
 
 ---
 
-## 6. Authentication
+## 6. Authentication and account identity
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/auth/login` | Begin the OAuth 2.0 PKCE flow; redirects the browser to Google |
-| `GET` | `/auth/callback` | Loopback receiver that completes the code exchange |
-| `POST` | `/auth/logout` | Clear the stored session and tokens |
+| `POST` | `/auth/register` | Create a local account and start a session (`201`) |
+| `POST` | `/auth/login` | Sign in with email + password and receive a session cookie |
+| `POST` | `/auth/logout` | Delete the server session and clear the cookie |
 | `GET` | `/auth/status` | Report whether the session is authenticated |
+| `GET` | `/auth/me` | Return the current account identity and editable display name |
+| `PATCH` | `/auth/me` | Update the display name (requires a session) |
 
-Requested scopes: `gmail.modify`, `calendar.events`.
+### 6.1 `POST /auth/register`
+
+```json
+{
+  "email": "atiksh.ghildiyal@example.com",
+  "password": "correct horse battery",
+  "display_name": "Atiksh Ghildiyal"
+}
+```
+
+`201` with an authenticated `AccountProfile`. `409` when the email already exists, `403` when
+`REGISTRATION_ENABLED=false`, `400` when the password is below `PASSWORD_MIN_LENGTH`, and `422`
+for an invalid email or an absent/short password field.
+
+### 6.2 `POST /auth/login`
+
+```json
+{ "email": "atiksh.ghildiyal@example.com", "password": "correct horse battery" }
+```
+
+`200` with an authenticated profile and a `Set-Cookie: session_id=...; HttpOnly; SameSite=Lax`.
+Unknown accounts and wrong passwords both return `401` with `Incorrect email or password.`
+
+### 6.3 `GET /auth/me`
+
+Always returns an identity, so the dashboard can render an account control even
+while signed out.
+
+```json
+{
+  "is_authenticated": true,
+  "user_id": "atiksh.ghildiyal@example.com",
+  "display_name": "Atiksh Ghildiyal",
+  "email": "atiksh.ghildiyal@example.com",
+  "provider": "local",
+  "auth_required": true
+}
+```
+
+When signed out, `is_authenticated` is `false`, `email` is `null`, `user_id` is empty,
+and `provider` is `local`.
+
+| Field | Notes |
+|---|---|
+| `user_id` | The authenticated account email. Read-only. |
+| `display_name` | Editable. Mirrored into the `user_preferences` table. |
+| `auth_required` | Mirrors `AUTH_REQUIRED`, so the UI can explain why routes are locked. |
+
+### 6.4 `PATCH /auth/me`
+
+```json
+{ "display_name": "Atiksh Ghildiyal" }
+```
+
+Requires a live session (`401` otherwise). Only `display_name` is writable (`1-120` characters,
+non-blank; blank values return `422`). Any attempt to send `user_id` or `email` is ignored: the
+identity is the account email and is not user-writable. Returns the updated `AccountProfile`.
+
+### 6.5 Session enforcement
+
+`AUTH_REQUIRED` defaults to `true`; set it to `false` for a no-sign-in local demo.
+
+| Route group | Behaviour |
+|---|---|
+| `/applications`, `/reviews`, `/opportunities`, `/calendar/*` | `401` when unauthenticated and `AUTH_REQUIRED=true` |
+| `/api/*` (feature layer) | Same |
+| `/health`, `/docs`, `/redoc`, `/`, `/login`, `/dashboard` | Always public |
+| `/auth/me`, `/auth/status`, `/auth/register`, `/auth/login` | Always public (identity bootstrap) |
+
+Sessions expire after `SESSION_IDLE_TIMEOUT_SECONDS` (default 3600) of
+inactivity or `SESSION_ABSOLUTE_TIMEOUT_SECONDS` (default 604800) total.
 
 ---
 
@@ -407,6 +487,41 @@ Idempotent manual application entry.
 
 **Response** -- the created or matched `Application`.
 
+### `GET /api/apply-links`
+
+Resolves official company career-page URLs for one or more employers.
+
+| Query parameter | Type | Required | Notes |
+|---|---|---|---|
+| `companies` | string | No | Comma-separated company names; duplicates are removed and input order is preserved |
+
+```json
+[
+  {
+    "company": "Google",
+    "url": "https://www.google.com/about/careers/applications/jobs/results/",
+    "source": "official-careers",
+    "is_direct": true
+  },
+  {
+    "company": "Infosys",
+    "url": "https://www.infosys.com/careers.html",
+    "source": "official-careers",
+    "is_direct": true
+  }
+]
+```
+
+### `GET /api/apply-links/{company_name}`
+
+Resolves one company. Matching is case- and punctuation-insensitive and understands aliases
+(for example `Tata Consultancy Services` -> TCS, `Facebook` -> Meta). Unknown companies receive a
+Google search fallback with `source: "search-fallback"` and `is_direct: false`.
+
+`/applications` and `/opportunities` responses are enriched at read time with `apply_url` and
+`apply_source`, so every row can render a direct Apply action without persisting a stale job-board
+URL.
+
 ---
 
 ## 8. Worked example -- complete feature round trip
@@ -417,7 +532,7 @@ $base = "http://127.0.0.1:8099"
 # 1. Create an application
 $app = Invoke-RestMethod "$base/api/applications/create" -Method Post `
   -ContentType "application/json" `
-  -Body '{"company_name":"Acme","job_title":"Senior Python Backend Engineer","requisition_id":"REQ-1"}'
+  -Body '{"company_name":"TCS","job_title":"Senior Python Backend Engineer","requisition_id":"REQ-1"}'
 
 # 2. Upload a resume (file or pasted text)
 curl.exe -X POST "$base/api/resume/upload" -F "file=@C:\path\cv.pdf;type=application/pdf"

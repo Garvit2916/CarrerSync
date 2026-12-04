@@ -77,7 +77,7 @@ def test_pii_redactor_preserves_job_role_phrases():
     redactor = PIIRedactor()
 
     subject, _ = redactor.redact_text(
-        "Interview Invitation: Cloud Consultant at Acme"
+        "Interview Invitation: Cloud Consultant at TCS"
     )
     assert "Cloud Consultant" in subject
     assert "<PERSON>" not in subject

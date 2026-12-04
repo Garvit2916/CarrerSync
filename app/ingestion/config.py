@@ -1,16 +1,14 @@
 
 """
-Configuration parameters for Gmail OAuth and email ingestion.
+Configuration parameters for optional Gmail ingestion.
+
+The CLI consumes a pre-issued token file; no browser OAuth flow runs.
 """
 
-from typing import List, Optional
+from typing import List
 from pydantic import BaseModel, Field
 
 class GmailConfig(BaseModel):
-    client_secrets_file: str = Field(
-        default="credentials/google_oauth_client.json"
-    )
-
     token_file: str = Field(
         default="credentials/token.json"
     )

@@ -38,7 +38,7 @@ class GoogleCalendarProvider(CalendarProvider):
         if self._credentials is None:
             raise CalendarProviderError(
                 "Google Calendar credentials are not configured. "
-                "Complete the OAuth flow before approving calendar events."
+                "Provide injected Google credentials before approving calendar events."
             )
 
         return build(

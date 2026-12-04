@@ -12,7 +12,7 @@
 | **Test suite** | **87 passed / 0 failed** (15 test modules) |
 | **D9 reliability evaluation** | **100.00% on all 8 metrics -> [GO]** |
 | **D4 pipeline validation** | 88.0% Precision / 100.0% Recall / **F1 93.62%** |
-| **API surface** | 21 application endpoints (19 JSON operations + `/` and `/dashboard`) |
+| **API surface** | 23 application endpoints (21 JSON operations + `/` and `/dashboard`) |
 | **Source inventory** | 116 Python files / 21 frontend source files |
 
 > **Encoding note:** this document is deliberately restricted to ASCII so that it survives
@@ -66,7 +66,7 @@ the current working tree.
 | V5 | Frontend production build | `npm run build` (in `frontend/`) | **Built in ~0.4 s**, 1899 modules, 275.48 kB JS / 11.74 kB CSS |
 | V6 | API liveness | `GET /health` | `200` `{"status":"ok","service":"careersync"}` |
 | V7 | Dashboard delivery | `GET /`, `GET /dashboard` | `200`, React SPA shell served (666 bytes) |
-| V8 | Route inventory | Programmatic `app.routes` walk | **21 application endpoints** registered (27 route objects incl. docs routes and static mounts) |
+| V8 | Route inventory | Programmatic `app.routes` walk | **23 application endpoints** registered (27 route objects incl. docs routes and static mounts) |
 | V9 | End-to-end feature round trip | Live HTTP against `127.0.0.1:8099` | Create, upload, score, draft, propose, approve: all succeeded |
 | V10 | Resume binary-format handling | Live `curl.exe -F file=@cv.pdf` | PDF text extracted, **7 skills** detected |
 | V11 | Human-in-the-loop calendar gate | Live approve + reject | approve -> `CREATED`, reject -> `REJECTED`, 0 left `PENDING` |
@@ -123,7 +123,7 @@ system (a calendar) requires explicit human approval.
   calendar HITL, the feature API, and the full ingestion pipeline.
 - **100.00% on all eight D9 reliability metrics** over a 150-email golden dataset, including
   idempotency, invalid-transition detection and the privacy invariant.
-- **21 application endpoints**, including the four feature-layer routes.
+- **23 application endpoints**, including the four feature-layer routes.
 - **Two dashboard frontends**: a React/Vite single-page application (primary) and a
   dependency-free vanilla fallback, both served by FastAPI.
 - **Verified end to end**: a live application was created, a PDF resume uploaded and parsed, a
@@ -158,7 +158,7 @@ system (a calendar) requires explicit human approval.
 
 | ID | Requirement | Implementation | Verified by |
 |---|---|---|---|
-| FR-01 | Authenticate to Gmail without a hosted broker | OAuth 2.0 **PKCE** flow in `app/auth/` | `test_pipeline_integration.py` |
+| FR-01 | Authenticate the dashboard locally and ingest mail without a hosted broker | Local email + password accounts in `app/auth/`; optional Gmail token loader | `test_auth_identity.py`, `test_pipeline_integration.py` |
 | FR-02 | Ingest career email and normalise it | `app/ingestion/gmail_client.py`, `parser.py` | `test_pipeline_integration.py` |
 | FR-03 | Redact PII before any AI processing | `app/ingestion/redactor.py` (fail-closed) | `test_presidio_redaction.py` |
 | FR-04 | Preserve job-role semantics while redacting | Role-phrase preservation allowlist | `test_presidio_redaction.py` |
@@ -219,7 +219,7 @@ call inner layers, never the reverse.
 |                                   repository.py - calendar_repository|
 |  app/infrastructure/config/       loader.py - schema.py              |
 |  app/ingestion/                   gmail_client.py - redactor.py      |
-|  app/auth/                        oauth_service.py - credential_store|
+|  app/auth/                        account_service.py - session_manager|
 |  app/ai/                          providers/ollama.py - parser.py    |
 +---------------------------------------------------------------------+
 ```
@@ -228,7 +228,7 @@ call inner layers, never the reverse.
 
 ```text
 Gmail API
-   |  (OAuth 2.0 PKCE, scopes: gmail.modify, calendar.events)
+   |  (optional pre-issued token, scope: gmail.modify)
    v
 GmailClient.fetch_messages()
    v
@@ -386,8 +386,8 @@ This boundary is the single most important architectural property of the system.
 
 - Assembles the FastAPI application: router registration, CORS, and dashboard mounting.
 - **Two routers:**
-  - `auth_router.py` - `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/status`.
-  - `features_router.py` - the feature layer documented in Section 7.
+  - `auth_router.py` - local accounts: `/auth/register`, `/auth/login`, `/auth/logout`, `/auth/status`, `/auth/me`.
+  - `features_router.py` - the feature layer documented in Section 7, including `/api/apply-links`.
 - **Dual dashboard delivery:** if `frontend/dist/` exists, the compiled React bundle is served at
   `/` and `/dashboard` with `/assets` mounted; otherwise the request falls through to the
   dependency-free dashboard in `app/api/static/`. This guarantees the API always yields a usable
@@ -623,7 +623,7 @@ current UNIQUE and CHECK constraints. Delete the database file (or call `reset_d
 
 ## 11. API Reference Summary
 
-21 application endpoints are registered (19 JSON operations in the OpenAPI schema, plus `/` and
+23 application endpoints are registered (21 JSON operations in the OpenAPI schema, plus `/` and
 `/dashboard` which serve HTML and are excluded from the schema). Full request and response schemas
 are available interactively at
 `http://127.0.0.1:8099/docs`.
@@ -660,10 +660,12 @@ are available interactively at
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/auth/login` | Begin the OAuth 2.0 PKCE flow |
-| GET | `/auth/callback` | Local loopback callback receiver |
-| POST | `/auth/logout` | Clear the stored session |
+| POST | `/auth/register` | Create a local account and start a session |
+| POST | `/auth/login` | Sign in with email + password |
+| POST | `/auth/logout` | Delete the server session and clear the cookie |
 | GET | `/auth/status` | Report authentication state |
+| GET | `/auth/me` | Return the current account identity |
+| PATCH | `/auth/me` | Update the display name |
 
 ### 11.5 Feature layer
 
@@ -808,7 +810,7 @@ Executed against `http://127.0.0.1:8099` on 5 October 2026:
 - Python **3.11.9** (virtual environment provided at `venv/`)
 - Node.js and npm - **only** to rebuild the React frontend
 - Optional: a local Ollama server with `llama3.1:8b` for live AI extraction
-- Optional: `credentials/google_oauth_client.json` for live Gmail and Google Calendar
+- Optional: a pre-issued Gmail token file (`credentials/token.json`) for live ingestion, and injected Google credentials for live Calendar writes
 
 ### 14.2 Backend
 
@@ -973,7 +975,7 @@ career_sync/
 |   |-- api/                    FastAPI app, auth router, feature router
 |   |   |-- features_router.py  Resume RAG, AI drafts, manual entry
 |   |   +-- static/             Vanilla fallback dashboard
-|   |-- auth/                   OAuth 2.0 PKCE, credential store, sessions
+|   |-- auth/                   Local accounts, PBKDF2 hashing, sessions
 |   |-- calendar/               Interfaces, service, memory/Google providers
 |   |-- config/                 policy_rules.yaml
 |   |-- domain/                 State machine, enums, models, policy engine, matcher
@@ -1041,7 +1043,7 @@ career_sync/
 |---|---|
 | **ATS** | Application Tracking System - the lifecycle record of every job the candidate has pursued |
 | **HITL** | Human in the loop - a design where a machine proposes and a person disposes |
-| **PKCE** | Proof Key for Code Exchange - an OAuth 2.0 flow hardening for public clients |
+| **PBKDF2** | Password-Based Key Derivation Function 2 - the salted hash used for local account passwords |
 | **Presidio** | Microsoft's PII detection and anonymisation library |
 | **RAG** | Retrieval-Augmented Generation; here, resume-versus-job matching with cited skills |
 | **Ollama** | A local LLM server; keeps inference on-device |

@@ -186,7 +186,7 @@ def test_uploaded_resume_changes_compatibility_score(client):
 
     created = client.post(
         "/api/applications/create",
-        json={"company_name": "Acme", "job_title": "Senior Python Backend Engineer", "requisition_id": "REQ-1"},
+        json={"company_name": "TCS", "job_title": "Senior Python Backend Engineer", "requisition_id": "REQ-1"},
     )
     assert created.status_code == 200
     app_id = created.json()["id"]
@@ -218,7 +218,7 @@ def test_compatibility_requires_existing_application(client):
 def test_draft_response_intents(client, intent):
     created = client.post(
         "/api/applications/create",
-        json={"company_name": "Globex", "job_title": "Data Analyst", "requisition_id": f"REQ-{intent}"},
+        json={"company_name": "Infosys", "job_title": "Data Analyst", "requisition_id": f"REQ-{intent}"},
     )
     app_id = created.json()["id"]
 
@@ -229,7 +229,7 @@ def test_draft_response_intents(client, intent):
     assert response.status_code == 200
     body = response.json()
     assert body["intent"] == intent
-    assert body["company_name"] == "Globex"
+    assert body["company_name"] == "Infosys"
     assert "Candidate note." in body["draft_body"]
 
 
@@ -239,7 +239,7 @@ def test_draft_response_requires_existing_application(client):
 
 
 def test_create_application_is_idempotent(client):
-    payload = {"company_name": "Initech", "job_title": "Backend Engineer", "requisition_id": "REQ-99"}
+    payload = {"company_name": "Wipro", "job_title": "Backend Engineer", "requisition_id": "REQ-99"}
     first = client.post("/api/applications/create", json=payload)
     second = client.post("/api/applications/create", json=payload)
     assert first.status_code == 200

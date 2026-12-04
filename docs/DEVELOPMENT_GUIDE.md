@@ -21,7 +21,7 @@ Use this practical lookup table to find where specific functionality lives:
 | **Database Repository Queries** | [`app/infrastructure/persistence/repository.py`](../app/infrastructure/persistence/repository.py) | CRUD operations, idempotency lookups, application state updates, and transition logs. |
 | **Vertical Synchronisation Loop** | [`app/processing/sync_engine.py`](../app/processing/sync_engine.py) | Orchestrates ingestion, Presidio redaction, policy evaluation, entity matching, and state mutation. |
 | **Gmail Execution Actions** | [`app/execution/providers/gmail.py`](../app/execution/providers/gmail.py) | Implements Gmail API calls for creating labels, applying labels, moving messages, and archiving. |
-| **OAuth 2.0 Auth Flow** | [`app/auth/oauth_service.py`](../app/auth/oauth_service.py) | PKCE authorization code generation, token exchange, and token refresh. |
+| **Local Auth & Sessions** | [`app/auth/account_service.py`](../app/auth/account_service.py) | PBKDF2 password hashing, local account creation/authentication, and server-side session lifecycle. |
 | **CLI Application Startup** | [`main.py`](../main.py) | Argument parsing (`--live`, `--daemon`, `--limit`), dependency injection, and lifecycle polling loop. |
 
 ---

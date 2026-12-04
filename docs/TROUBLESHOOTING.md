@@ -72,29 +72,40 @@ tests to fail.
 prefix only and preserves phrases whose words are all job-role vocabulary
 (`ROLE_VOCABULARY`). When a company name is still redacted to a placeholder
 (e.g. `<LOCATION>`), `_extract_company_from_subject` detects the placeholder and
-falls back to the sender-domain heuristic. All 87 tests now pass.
+falls back to the sender-domain heuristic. All 133 tests now pass.
 
 If you add new salutations or role titles, extend `ROLE_VOCABULARY` so legitimate
 job titles are not over-redacted.
 
 ---
 
-## 4. Google OAuth Authorization Errors
+## 4. Sign-In, Session & Optional Gmail Token Errors
 
 ### Symptom
-`RuntimeError: Failed to initialize Gmail client.` or missing authorization code.
+The dashboard redirects to `/login`, or API calls return `401 Authentication required.`
 
 ### Cause
-`credentials/google_oauth_client.json` is missing or invalid, or the browser callback timed out on port `8000`.
+`AUTH_REQUIRED=true` (the default) and there is no live `session_id` cookie, or the session
+expired/was invalidated.
 
 ### Solution
-1. Verify `credentials/google_oauth_client.json` exists and contains valid `client_id` and `client_secret`.
-2. Ensure port `8000` is free on `localhost` for `app/auth/oauth_callback_server.py`.
-3. Clear cached credentials database:
-   ```bash
-   rm auth_credentials.db
-   ```
-4. Re-run `python main.py --live` to re-trigger authorization.
+1. Sign in at `http://127.0.0.1:8000/login` with a local account.
+2. If you have no account, choose **Create account** (requires `REGISTRATION_ENABLED=true`).
+3. Clear the `session_id` cookie if it is stale, then sign in again.
+4. For a deliberate no-sign-in local demo, set `AUTH_REQUIRED=false`.
+
+### Symptom
+`RuntimeError: Failed to initialize Gmail client.` during CLI ingestion.
+
+### Cause
+The optional token file is missing or expired.
+
+### Solution
+1. Verify `credentials/token.json` (or `GMAIL_TOKEN_FILE`) exists and contains a valid
+   `gmail.modify` token.
+2. Re-issue the token with your preferred Google tooling; CareerSync does not run a browser
+   OAuth flow.
+3. Ingestion is optional; the dashboard works without it.
 
 ---
 

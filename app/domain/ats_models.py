@@ -36,6 +36,9 @@ class Opportunity(BaseModel):
     source_email_id: str
     discovered_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     is_promoted: bool = False
+    # Presentation-only enrichment resolved at API read time; not persisted.
+    apply_url: Optional[str] = None
+    apply_source: Optional[str] = None
 
 
 class Application(BaseModel):
@@ -53,6 +56,9 @@ class Application(BaseModel):
     review_status: ReviewStatus = ReviewStatus.CONFIRMED
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    # Presentation-only enrichment resolved at API read time; not persisted.
+    apply_url: Optional[str] = None
+    apply_source: Optional[str] = None
 
 
 class StateTransitionRecord(BaseModel):

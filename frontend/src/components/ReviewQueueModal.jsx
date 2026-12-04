@@ -23,9 +23,13 @@ export default function ReviewQueueModal({ onClose, onResolved }) {
     }
   }, []);
 
+  // Lifecycle-triggered fetch of server data that cannot be derived during render; the
+  // setState calls run after the first await, not synchronously during the effect.
+  /* eslint-disable react/set-state-in-effect */
   useEffect(() => {
-    fetchReviews();
+    void fetchReviews();
   }, [fetchReviews]);
+  /* eslint-enable react/set-state-in-effect */
 
   const handleResolve = async (appId, state) => {
     try {
@@ -36,7 +40,7 @@ export default function ReviewQueueModal({ onClose, onResolved }) {
       });
       if (!res.ok) {
         let detail = `HTTP ${res.status}`;
-        try { detail = (await res.json()).detail || detail; } catch (_) { /* keep */ }
+        try { detail = (await res.json()).detail || detail; } catch { /* not JSON; keep status */ }
         setError(`Could not resolve: ${detail}`);
         return;
       }

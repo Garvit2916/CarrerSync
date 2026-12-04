@@ -1,119 +1,86 @@
 """
-Abstract base classes and interfaces defining strict contracts for the Authentication Subsystem.
+Abstract contracts for CareerSync account sessions and email provider clients.
 """
 
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
-from app.auth.models import AuthSession, AuthStatus, OAuthToken, UserCredentials
-
-
-class AuthProvider(ABC):
-    """
-    Abstract interface for provider-agnostic OAuth 2.0 Web Authorization flows.
-    """
-
-    @abstractmethod
-    def generate_authorization_url(self, state: str) -> str:
-        """Generates the external OAuth 2.0 web authorization URL."""
-        pass
-
-    @abstractmethod
-    def exchange_code_for_tokens(self, code: str, state: str) -> OAuthToken:
-        """Exchanges authorization code received in callback for OAuthToken."""
-        pass
-
-    @abstractmethod
-    def refresh_access_token(self, refresh_token: str) -> OAuthToken:
-        """Uses refresh_token to retrieve a new OAuthToken."""
-        pass
-
-    @abstractmethod
-    def revoke_credentials(self, token: str) -> bool:
-        """Revokes an active access or refresh token with the OAuth provider."""
-        pass
+from app.auth.models import AuthSession, AuthStatus, UserCredentials
 
 
 class CredentialStore(ABC):
-    """
-    Abstract interface for storing and retrieving encrypted user credentials.
-    """
+    """Stores provider credentials used by optional email ingestion."""
 
     @abstractmethod
     def save_credentials(self, credentials: UserCredentials) -> None:
-        """Saves or updates user credentials in persistent store."""
+        """Saves or updates provider credentials."""
         pass
 
     @abstractmethod
-    def get_credentials(self, user_id: str, provider: str = "gmail") -> Optional[UserCredentials]:
-        """Retrieves user credentials for given user_id and provider."""
+    def get_credentials(
+        self, user_id: str, provider: str = "gmail"
+    ) -> Optional[UserCredentials]:
+        """Retrieves provider credentials for a mailbox and provider."""
         pass
 
     @abstractmethod
     def update_credentials(self, credentials: UserCredentials) -> None:
-        """Updates existing user credentials."""
+        """Updates existing provider credentials."""
         pass
 
     @abstractmethod
     def delete_credentials(self, user_id: str, provider: str = "gmail") -> bool:
-        """Deletes user credentials from store."""
+        """Deletes provider credentials from the store."""
         pass
 
     @abstractmethod
     def has_credentials(self, user_id: str, provider: str = "gmail") -> bool:
-        """Checks if active credentials exist for user_id and provider."""
+        """Checks whether active provider credentials exist."""
         pass
 
 
 class SessionManager(ABC):
-    """
-    Abstract interface for managing web authentication sessions and credentials injection.
-    """
+    """Manages authenticated browser sessions for local accounts."""
 
     @abstractmethod
-    def create_session(self, credentials: UserCredentials) -> AuthSession:
-        """Creates a new authenticated web session for the supplied provider credentials."""
+    def create_session(self, user_id: str, provider: str = "local") -> AuthSession:
+        """Creates a new authenticated session for an account."""
         pass
 
     @abstractmethod
-    def get_active_session(self, session_id: str) -> Optional[AuthSession]:
-        """Retrieves active AuthSession for session_id."""
+    def get_active_session(self, session_id: Optional[str]) -> Optional[AuthSession]:
+        """Retrieves an active session, or None when unknown or expired."""
         pass
 
     @abstractmethod
-    def get_valid_credentials(self, user_id: str, provider: str = "gmail") -> UserCredentials:
-        """Retrieves valid UserCredentials, automatically refreshing tokens if expired."""
-        pass
-
-    @abstractmethod
-    def terminate_session(self, session_id: str) -> bool:
-        """Terminates an active session and deletes cached credentials."""
+    def terminate_session(self, session_id: Optional[str]) -> bool:
+        """Terminates an active session."""
         pass
 
     @abstractmethod
     def get_auth_status(self, session_id: Optional[str]) -> AuthStatus:
-        """Returns AuthStatus for active session."""
+        """Returns public authentication status for a session."""
         pass
 
 
 class EmailProviderClient(ABC):
-    """
-    Abstract interface for provider-independent email API clients (Gmail, Outlook, IMAP).
-    """
+    """Provider-independent email API client (Gmail, Outlook, IMAP)."""
 
     @abstractmethod
-    def fetch_recent_messages(self, max_results: Optional[int] = None, query: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Fetches raw message dictionary payloads from email provider API."""
+    def fetch_recent_messages(
+        self, max_results: Optional[int] = None, query: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """Fetches raw message payloads from an email provider API."""
         pass
 
     @property
     @abstractmethod
     def provider_name(self) -> str:
-        """Returns the canonical name of the email provider (e.g. 'gmail', 'outlook')."""
+        """Returns the canonical provider name."""
         pass
 
     @property
     @abstractmethod
     def is_authenticated(self) -> bool:
-        """Returns True if client has valid credentials injected."""
+        """Returns True when the client has valid credentials."""
         pass

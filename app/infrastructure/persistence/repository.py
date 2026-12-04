@@ -11,6 +11,7 @@ This removes the partial-state hazard that existed when each method committed
 independently.
 """
 
+import logging
 from contextlib import contextmanager
 from typing import Iterator, List, Optional
 
@@ -25,6 +26,8 @@ from app.infrastructure.persistence.orm_models import (
     ProcessedMessageORM,
     StateTransitionORM,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ATSRepository:
@@ -198,12 +201,14 @@ class ATSRepository:
         """
         Lists candidate applications for further state updates.
 
-        An application leaves the active matching pool only after a human
-        resolves the review that closed it (terminal state + RESOLVED). Terminal
-        applications that are still CONFIRMED or NEEDS_REVIEW remain candidates,
-        so a contradictory follow-up (e.g. an invite after a rejection) resolves
-        to the SAME entity and routes to NEEDS_REVIEW instead of silently
-        creating a duplicate application.
+        An application is considered "active" when it is not in a terminal state
+        (REJECTED / WITHDRAWN / EXPIRED), OR when it is in a terminal state but
+        its review has not yet been resolved (review_status != RESOLVED). This
+        ensures that resolved terminal applications remain queryable for display
+        purposes while still allowing new state transitions to be proposed.
+
+        Terminal applications that are CONFIRMED + RESOLVED are excluded from the
+        "active for mutation" pool.
         """
         terminal_states = (
             ApplicationLifecycleState.REJECTED.value,
@@ -234,11 +239,29 @@ class ATSRepository:
     def update_application_state(
         self, application_id: str, new_state: ApplicationLifecycleState, review_status: ReviewStatus = ReviewStatus.CONFIRMED
     ) -> Optional[Application]:
-        """Stages a state + review-status update for an Application."""
+        """Stages a state + review-status update for an Application, validated by the state machine."""
+        from app.domain.state_machine import ATSStateMachine
+
         r = self.db.query(ApplicationORM).filter(ApplicationORM.id == application_id).first()
         if not r:
             return None
-        r.current_state = new_state.value
+
+        current = ApplicationLifecycleState(r.current_state)
+        proposed = new_state
+
+        is_valid, rs, explanation = ATSStateMachine.validate_transition(current, proposed)
+        if not is_valid:
+            logger.warning(
+                "ILLEGAL/CONTRADICTORY ATS transition blocked: %s -> %s. Routing to NEEDS_REVIEW.",
+                current.value,
+                proposed.value,
+            )
+            # Route to NEEDS_REVIEW instead of applying the illegal transition
+            r.review_status = ReviewStatus.NEEDS_REVIEW.value
+            return _to_application(r)
+
+        # Legal transition: apply it
+        r.current_state = proposed.value
         r.review_status = review_status.value
         return _to_application(r)
 
@@ -255,6 +278,58 @@ class ATSRepository:
         r.current_state = confirmed_state.value
         r.review_status = ReviewStatus.RESOLVED.value
         return _to_application(r)
+
+    def update_application_fields(
+        self,
+        application_id: str,
+        *,
+        company_name: Optional[str] = None,
+        job_title: Optional[str] = None,
+        platform: Optional[str] = None,
+        requisition_id: Optional[str] = None,
+    ) -> Optional[Application]:
+        """
+        Stages editable field updates for an Application (caller commits).
+
+        Returns the updated domain model, or ``None`` when the id is unknown.
+        """
+        record = (
+            self.db.query(ApplicationORM)
+            .filter(ApplicationORM.id == application_id)
+            .first()
+        )
+        if record is None:
+            return None
+
+        if company_name is not None:
+            record.company_name = company_name
+        if job_title is not None:
+            record.job_title = job_title
+        if platform is not None:
+            record.platform = platform
+        if requisition_id is not None:
+            record.application_ref_id = requisition_id
+
+        self.db.add(record)
+        return _to_application(record)
+
+    def delete_application(self, application_id: str) -> bool:
+        """
+        Stages deletion of an Application (caller commits).
+
+        Calendar proposals and audit transitions are removed by the database
+        ``ON DELETE CASCADE`` constraints. Returns ``False`` for unknown ids.
+        """
+        record = (
+            self.db.query(ApplicationORM)
+            .filter(ApplicationORM.id == application_id)
+            .first()
+        )
+        if record is None:
+            return False
+
+        self.db.delete(record)
+        return True
 
     # -------------------------------------------------------------------------
     # State Transitions Audit History

@@ -7,12 +7,12 @@ results, frontend quality gates, and exact execution commands for **CareerSync**
 
 ## 1. Test Suite Overview
 
-CareerSync uses **Pytest** as its test runner. The suite contains **87 collected test cases** across
-unit, module, domain, persistence, feature-layer, API, and integration tests.
+CareerSync uses **Pytest** as its test runner. The suite contains **133 collected test cases** across
+unit, module, domain, persistence, feature-layer, API, authentication, apply-link, and integration tests.
 
 ### Current Test Execution Summary
-* **Total Collected Tests**: 87
-* **Passed**: 87
+* **Total Collected Tests**: 133
+* **Passed**: 133
 * **Failed**: 0
 * **Pass Rate**: 100.0%
 
@@ -20,7 +20,7 @@ Verified with:
 
 ```bash
 .\venv\Scripts\python.exe -m pytest -q
-# 87 passed, 1 warning
+# 133 passed, 1 warning
 ```
 
 ---
@@ -44,7 +44,9 @@ Verified with:
 | [`tests/test_calendar.py`](../tests/test_calendar.py) | 11 | **11 Passed** | D8 calendar HITL flow: proposal staging, approve/reject, idempotent approval, status filtering, 404/409 handling, provider-failure -> `FAILED`. |
 | [`tests/test_features_api.py`](../tests/test_features_api.py) | 16 | **16 Passed** | Feature layer (`/api` prefix): real resume text extraction for PDF (via `pypdf`), DOCX (OOXML), TXT and MD; extension allow-list; 5 MiB size limit; scanned-PDF error path; compatibility scoring bands; AI draft generation; manual application creation idempotency. |
 | [`tests/test_d9_evaluation.py`](../tests/test_d9_evaluation.py) | 2 | **2 Passed** | Golden dataset shape (150 samples / 6 buckets / unique ids) and that all D9 reliability targets are met (GO). |
-| **Total** | **87** | **87 Passed** | -- |
+| [`tests/test_auth_identity.py`](../tests/test_auth_identity.py) | 26 | **26 Passed** | Local account registration/login/logout, salted PBKDF2 password hashing, duplicate and weak-password rejection, HttpOnly session cookie flags, editable display name vs read-only identity, `AUTH_REQUIRED` enforcement, idle/absolute session expiry, and env-backed `AuthConfig`. |
+| [`tests/test_apply_links.py`](../tests/test_apply_links.py) | 20 | **20 Passed** | Official company career-page resolution, alias/case/punctuation matching, unknown-company search fallback, batch order + de-duplication, `/api/apply-links` endpoints, and read-time `apply_url` enrichment on `/applications`. |
+| **Total** | **133** | **133 Passed** | -- |
 
 ---
 
@@ -171,10 +173,12 @@ Report: [`D9_EVALUATION_REPORT.md`](D9_EVALUATION_REPORT.md)
 | FastAPI REST Surface + Dashboard Serving | **Tested** | 7 passing tests in `tests/test_api.py` (includes `/dashboard` + static assets) |
 | Calendar HITL Approval Flow (D8) | **Tested** | 11 passing tests in `tests/test_calendar.py` |
 | Feature Layer -- Resume Parsing / Scoring / Drafting / Manual Creation | **Tested** | 16 passing tests in `tests/test_features_api.py` |
-| React/Vite Dashboard | **Gate-verified, not unit-tested** | `npm run lint` (0 errors) + `npm run build` (success); no component test runner is configured |
+| Local Accounts, Sessions & Route Enforcement | **Tested** | 26 passing tests in `tests/test_auth_identity.py` |
+| Official Apply-Link Resolution | **Tested** | 20 passing tests in `tests/test_apply_links.py` |
+| React/Vite Landing, Sign-In & Dashboard | **Gate-verified, not unit-tested** | `npm run lint` (0 errors, 2 fast-refresh warnings) + `npm run build` (success); no component test runner is configured |
 | Full 150-Email Reliability Suite (D9) | **Validated** | 100% on all 8 metrics; report in `docs/D9_EVALUATION_REPORT.md` |
 
-**Total suite: 87 passed, 0 failed.**
+**Total suite: 133 passed, 0 failed.**
 
 ---
 
@@ -185,4 +189,6 @@ Report: [`D9_EVALUATION_REPORT.md`](D9_EVALUATION_REPORT.md)
 | No frontend component/unit tests | UI regressions are caught only at lint/build time | Add Vitest + Testing Library; prioritise `App.jsx` routing, `TableView` filtering, and score-band rendering |
 | No end-to-end browser test | Serving path (`/` -> `dist` -> fallback) is only smoke-tested manually | Add Playwright covering dashboard load and one calendar approval |
 | Live external integrations untested | Gmail, Ollama, and Google Calendar paths run against mocks only | Add opt-in integration tests guarded by environment variables |
+| Live Gmail ingestion untested | The CLI token loader is only exercised with a token file; no live Gmail call runs in the suite | Add an opt-in integration test guarded by `GMAIL_TOKEN_FILE` |
+| No per-resource authorization tests | `require_session` proves a session exists but there are no ownership checks, so a multi-user deployment would have no isolation | Keep the server loopback-only, or implement per-resource ownership before any multi-user use |
 | No load/performance testing | No evidence of behaviour under bulk application volumes | Add a benchmark over 1,000 seeded applications |

@@ -47,6 +47,20 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 ScopedSession = scoped_session(SessionLocal)
 
 
+def get_db_session():
+    """FastAPI dependency yielding a scoped SQLAlchemy session.
+
+    Defined here rather than in ``app.api.app`` so lower-level routers (auth,
+    features) can depend on the database without importing the API assembly
+    module and creating an import cycle.
+    """
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 def init_db():
     """Initializes all database tables (idempotent)."""
     Base.metadata.create_all(bind=engine)

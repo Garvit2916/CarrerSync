@@ -1,4 +1,4 @@
-"""
+﻿"""
 Golden Dataset generator for the D9 Reliability & Evaluation Harness.
 
 Produces ``tests/data/golden_dataset.json``: 150 labelled email samples across six
@@ -16,10 +16,13 @@ canonical ``"<PREFIX>: <ROLE> at <COMPANY>"`` shape so that:
   * ``CareerSyncEngine._extract_company_from_subject`` can recover ``COMPANY``,
   * ``CareerSyncEngine._extract_role_from_subject`` can recover ``ROLE``.
 
-Company names are deliberately single-token, invented, and non-geographic so the
-Presidio ``LOCATION`` recognizer does not scrub them from the subject line, and
-so the sender-domain fallback (``careers@acme.com`` -> ``Acme``) is an exact
-match even if it does.
+Company names are deliberately single-token, real employers and non-geographic so
+the Presidio ``LOCATION`` recognizer does not scrub them from the subject line, and
+so the sender-domain fallback (``careers@tcs.com`` -> ``TCS``) is an exact
+match even if it does. The list mixes India-based employers (TCS, Infosys, Wipro,
+Swiggy, Zomato, Flipkart, Paytm, ...) with globally recognised technology companies
+(Google, Microsoft, IBM, Oracle, Adobe, ...). Invented placeholder employers are not
+used anywhere in CareerSync data.
 
 Buckets
 -------
@@ -35,13 +38,19 @@ import json
 import os
 import re
 
-# Single-token, invented, non-geographic employer names. Kept out of spaCy's
-# GPE vocabulary so Presidio's LOCATION recognizer leaves the subject intact.
+# Single-token, real employer names (India-based + globally recognised tech).
+# Chosen to be deliberately single-token and non-geographic so Presidio ``LOCATION``
+# recognizer does not scrub them from the subject line, and so the sender-domain
+# fallback (``careers@tcs.com`` -> ``TCS``) is an exact match even if it does.
+# The list mixes India-based employers (TCS, Infosys, Wipro, Swiggy, Zomato, Flipkart,
+# Paytm, ...) with globally recognised technology companies (Google, Microsoft, IBM,
+# Oracle, Adobe, ...). Invented placeholder employers are not used anywhere in
+# CareerSync data.
 COMPANIES = [
-    "Acme", "Globex", "Initech", "Umbrella", "Northwind", "Hooli", "Contoso",
-    "Fabrikam", "Nimbus", "Vertex", "Brightline", "Cobalt", "Lumen", "Pioneer",
-    "Quanta", "Beacon", "Silverline", "Aether", "Meridian", "Onyx", "Zephyr",
-    "Kestrel", "Halcyon", "Ironclad", "Bluefin",
+    "TCS", "Infosys", "Wipro", "HCL", "TechMahindra", "Tata", "Reliance",
+    "Google", "Microsoft", "Amazon", "Apple", "Meta", "IBM", "Oracle", "Adobe",
+    "Swiggy", "Zomato", "Flipkart", "Paytm", "MakeMyTrip", "Curefit",
+    "Byju", "Unacademy", "Dream11", "PayU", "Razorpay",
 ]
 
 ROLES = [

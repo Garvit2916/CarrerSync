@@ -1,39 +1,57 @@
 # CareerSync — Security & Privacy Specification
 
-This document details the verified security and privacy architecture of **CareerSync**, focusing on secret management, Google OAuth 2.0 authorization, Microsoft Presidio PII redaction, logging safeguards, and data retention policies.
+This document details the verified security and privacy architecture of **CareerSync**, focusing on local account authentication, secret management, Microsoft Presidio PII redaction, logging safeguards, and data retention policies.
 
 ---
 
 ## 1. Secrets & Credentials Management
 
-### 1.1 In-Memory & Encrypted Credential Stores
-* **Development / Test Environment**: `MemoryCredentialStore` (`app/auth/credential_store.py`) keeps OAuth credentials in ephemeral memory.
-* **Persistent Authentication**: Credentials stored in SQLite database `auth_credentials.db` (configured via `AuthConfig` in `app/infrastructure/config/auth_config.py`).
-* **Token Encryption**: Supported via optional Fernet symmetric encryption using the `ENCRYPTION_KEY` environment variable.
+### 1.1 Local Account Credentials
+* **Password storage**: `app/auth/account_service.py` salts each password with 16 random bytes and derives a 32-byte key with PBKDF2-HMAC-SHA256 (210,000 iterations). The stored value is `pbkdf2_sha256$<iterations>$<salt>$<hash>`; plaintext passwords are never stored or logged.
+* **Session storage**: successful sign-in creates an opaque server-side session (`sess_<uuid4hex>`) held in memory by `SessionManagerImpl`. Only the opaque id is sent to the browser.
+* **Failed-login hygiene**: unknown-account attempts still run a dummy password derivation, reducing account enumeration by response timing, and always return the same `Incorrect email or password.` message.
 
 ### 1.2 Confidential Files & `.gitignore` Safeguards
-The following files contain sensitive authentication data and are strictly excluded from version control via `.gitignore`:
+The following files contain sensitive authentication or operational data and are strictly excluded from version control via `.gitignore`:
 * `.env` — Environment secret overrides.
-* `credentials/google_oauth_client.json` — Google OAuth Client ID and Secret.
-* `auth_credentials.db` — OAuth access & refresh tokens.
-* `careersync.db` — Local SQLite operational database.
+* `credentials/token.json` (or `GMAIL_TOKEN_FILE`) — optional pre-issued Gmail token for CLI ingestion.
+* `careersync.db` — Local SQLite operational database, including hashed account passwords.
 
 ---
 
-## 2. Google OAuth 2.0 Authorization & Token Handling
+## 2. Local Account Authentication
 
-### 2.1 Scope Minimization
-CareerSync requests the minimum required OAuth scope for email triage and folder management:
-* **Requested Scope**: `https://www.googleapis.com/auth/gmail.modify`
-* **Permissions Granted**: Read incoming emails, apply/remove Gmail labels, modify email thread locations, mark messages as read/archived.
-* **Excluded Scopes**: Full account access, delete message scope, send email scope, Google Drive scope.
+### 2.1 Web Sign-In
+Web sign-in is account-only: `POST /auth/register` creates an account and `POST /auth/login` verifies an email + password. No external identity provider, OAuth callback, PKCE state, or provider token participates in the browser session.
 
-### 2.2 PKCE Authentication Flow
-Authorization is conducted using OAuth 2.0 Authorization Code Flow with Proof Key for Code Exchange (PKCE) (`app/auth/oauth_service.py`):
-1. Client generates a cryptographically secure PKCE `code_verifier` and `code_challenge`.
-2. Browser opens authorization URL requesting authorization code.
-3. Local HTTP callback server (`app/auth/oauth_callback_server.py`) listens on `http://localhost:8000/auth/callback` to capture authorization code.
-4. Authorization code is exchanged for access and refresh tokens. Access tokens are automatically refreshed upon expiry.
+### 2.2 Account Identity Integrity
+* `email` (also returned as `user_id`) is the account key and **read-only**. A user cannot set or change their own identity through the API; `PATCH /auth/me` accepts `display_name` only and ignores any `user_id`/`email` field.
+* The display name is the only user-writable identity field, mirrored in the `user_preferences` table.
+* Sign-out deletes the server-side session and clears the cookie, so a captured cookie cannot be replayed after logout.
+
+### 2.3 Session Lifecycle
+| Control | Default | Environment variable |
+|---|---|---|
+| Idle timeout | 3600 s | `SESSION_IDLE_TIMEOUT_SECONDS` |
+| Absolute lifetime | 604800 s (7 days) | `SESSION_ABSOLUTE_TIMEOUT_SECONDS` |
+| Route enforcement | enabled | `AUTH_REQUIRED` |
+| Secure cookie flag | disabled (localhost) | `COOKIE_SECURE` |
+| Registration | enabled | `REGISTRATION_ENABLED` |
+| Minimum password length | 8 | `PASSWORD_MIN_LENGTH` |
+
+* Expired sessions are evicted from the in-memory store on access, so they cannot accumulate.
+* The session cookie is `HttpOnly` and `SameSite=Lax`; set `COOKIE_SECURE=true` when serving over HTTPS.
+* The cookie uses `Path=/` and `Max-Age` equal to the absolute session timeout.
+
+### 2.4 Route Enforcement
+`AUTH_REQUIRED` defaults to **true**: `app.auth.guards.require_session` rejects unauthenticated requests to the data and feature routes with `401`. Set it to `false` only for a deliberate no-sign-in local demo.
+
+`/health`, `/docs`, `/redoc`, `/`, `/login`, `/dashboard`, `/auth/register`, `/auth/login`, `/auth/me` and `/auth/status` remain public by design; identity endpoints must stay reachable so the UI can report sign-in state.
+
+### 2.5 Optional Gmail Ingestion
+The CLI ingestion path does not start a browser OAuth flow. `app/ingestion/token_loader.py` reads a pre-issued token file if present; without it, email ingestion is skipped and every dashboard feature remains usable.
+
+> **Limitations.** This is a coarse "is there a live session" gate on a single-user local application. It is not a substitute for per-resource ownership checks, and it provides no multi-tenant isolation. The server must remain bound to loopback.
 
 ---
 
@@ -111,17 +129,17 @@ This is harmless for the current single-user local install, but add binary conte
 
 | Control | Current State | Risk Assessment |
 |---|---|---|
-| **CORS policy** | `CORSMiddleware` in [`app/api/app.py`](../app/api/app.py) is configured with `allow_origins=["*"]` together with `allow_credentials=True` | **Permissive.** The wildcard origin combined with credentials is not a safe production configuration. It is acceptable for single-user local use only. |
-| **Server bind address** | Local runs use `--host 127.0.0.1` | Safe -- the service is not reachable from other machines. Do not bind `0.0.0.0` with the current CORS settings. |
-| **Feature route authentication** | `/api/*` routes have no auth dependency | **None.** Any client that can reach the port can read applications, upload resumes, and approve calendar proposals. |
-| **ATS/calendar route authentication** | `/applications`, `/reviews`, `/calendar/*` also have no auth dependency | **None.** Local-only by assumption. |
+| **CORS policy** | `CORSMiddleware` in [`app/api/app.py`](../app/api/app.py) uses an explicit allow-list (`CORS_ORIGINS`) with `allow_credentials=True` | Local Vite/FastAPI origins by default; set `CORS_ORIGINS` for another deployment origin. |
+| **Server bind address** | Local runs use `--host 127.0.0.1` | Safe -- the service is not reachable from other machines. Do not bind `0.0.0.0` without TLS and `COOKIE_SECURE=true`. |
+| **Feature route authentication** | `/api/*` requires a live session when `AUTH_REQUIRED=true` (the default) | `401` for anonymous callers. |
+| **ATS/calendar route authentication** | `/applications`, `/reviews`, `/opportunities`, `/calendar/*` require a live session when `AUTH_REQUIRED=true` | `401` for anonymous callers. |
 
 ### 7.1 Hardening required before network deployment
 
-1. Replace the wildcard origin with an explicit allow-list (or serve the dashboard same-origin only
-   and drop CORS entirely).
-2. Add an authentication dependency to the read, write, and approval routes.
-3. Do not bind to `0.0.0.0` until items 1 and 2 are complete.
+1. Set `CORS_ORIGINS` to the exact frontend origin; do not widen it to `*` with credentials.
+2. Serve over HTTPS and set `COOKIE_SECURE=true`.
+3. Keep `REGISTRATION_ENABLED=false` after provisioning accounts.
+4. Do not bind to `0.0.0.0` until items 1-3 are complete.
 
 These are tracked as known limitations in [`PROJECT_REPORT.md`](../PROJECT_REPORT.md) and
 [`HANDOVER.md`](../HANDOVER.md); they are documented rather than fixed because the current

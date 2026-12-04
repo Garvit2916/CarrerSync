@@ -50,8 +50,10 @@ from app.calendar.service import CalendarService
 from app.domain.ats_enums import ApplicationLifecycleState
 from app.domain.ats_models import Application, Opportunity, StateTransitionRecord
 from app.infrastructure.persistence.calendar_repository import CalendarRepository
+from app.auth.guards import require_session
 from app.infrastructure.persistence.database import SessionLocal, init_db
 from app.infrastructure.persistence.repository import ATSRepository
+from app.opportunities.apply_links import resolve_apply_link
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +74,22 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+def _cors_origins() -> List[str]:
+    """Returns explicit local-dev origins (credentials cannot use a wildcard)."""
+    configured = os.getenv("CORS_ORIGINS", "").strip()
+    if configured:
+        return [origin.strip() for origin in configured.split(",") if origin.strip()]
+    return [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -121,6 +136,12 @@ def dashboard() -> FileResponse:
     return _dashboard_response()
 
 
+@app.get("/login", include_in_schema=False)
+def login_page() -> FileResponse:
+    """Serves the sign-in page for local email + password accounts."""
+    return _dashboard_response()
+
+
 def get_db() -> Session:
     """FastAPI dependency yielding a scoped SQLAlchemy session."""
     db = SessionLocal()
@@ -144,15 +165,30 @@ def health() -> dict:
     return {"status": "ok", "service": "careersync"}
 
 
+def _with_apply_links(items: List[Application] | List[Opportunity]):
+    """
+    Adds the live official careers URL to each application/opportunity.
+
+    Resolution happens at read time so links always reflect the current
+    company-career catalog and no stale job-board URL is persisted.
+    """
+    for item in items:
+        link = resolve_apply_link(item.company_name)
+        item.apply_url = link.url
+        item.apply_source = link.source
+    return items
+
+
 @app.get(
     "/applications",
     response_model=List[Application],
     tags=["Applications"],
     summary="List tracked applications",
+    dependencies=[Depends(require_session)],
 )
 def list_applications(db: Session = Depends(get_db)) -> List[Application]:
     """Returns all applications still in the active matching pool."""
-    return ATSRepository(db).list_active_applications()
+    return _with_apply_links(ATSRepository(db).list_active_applications())
 
 
 @app.get(
@@ -160,6 +196,7 @@ def list_applications(db: Session = Depends(get_db)) -> List[Application]:
     response_model=Application,
     tags=["Applications"],
     summary="Fetch a single application",
+    dependencies=[Depends(require_session)],
 )
 def get_application(application_id: str, db: Session = Depends(get_db)) -> Application:
     application = ATSRepository(db).get_application_by_id(application_id)
@@ -168,7 +205,7 @@ def get_application(application_id: str, db: Session = Depends(get_db)) -> Appli
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Application '{application_id}' not found.",
         )
-    return application
+    return _with_apply_links([application])[0]
 
 
 @app.get(
@@ -176,6 +213,7 @@ def get_application(application_id: str, db: Session = Depends(get_db)) -> Appli
     response_model=List[StateTransitionRecord],
     tags=["Applications"],
     summary="Fetch the audit trail for an application",
+    dependencies=[Depends(require_session)],
 )
 def get_application_transitions(
     application_id: str, db: Session = Depends(get_db)
@@ -189,14 +227,65 @@ def get_application_transitions(
     return repo.list_transitions(application_id)
 
 
+@app.patch(
+    "/applications/{application_id}",
+    response_model=Application,
+    tags=["Applications"],
+    summary="Edit application fields (company_name, job_title, platform, requisition_id)",
+    dependencies=[Depends(require_session)],
+)
+def patch_application(
+    application_id: str,
+    company_name: Optional[str] = None,
+    job_title: Optional[str] = None,
+    platform: Optional[str] = None,
+    requisition_id: Optional[str] = None,
+    db: Session = Depends(get_db),
+) -> Application:
+    repo = ATSRepository(db)
+    with repo.transaction():
+        updated = repo.update_application_fields(
+            application_id,
+            company_name=company_name,
+            job_title=job_title,
+            platform=platform,
+            requisition_id=requisition_id,
+        )
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Application '{application_id}' not found.",
+        )
+    return _with_apply_links([updated])[0]
+
+
+@app.delete(
+    "/applications/{application_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["Applications"],
+    summary="Delete an application and its dependent calendar proposals",
+    dependencies=[Depends(require_session)],
+)
+def delete_application(application_id: str, db: Session = Depends(get_db)) -> None:
+    repo = ATSRepository(db)
+    with repo.transaction():
+        deleted = repo.delete_application(application_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Application '{application_id}' not found.",
+        )
+
+
 @app.get(
     "/reviews",
     response_model=List[Application],
     tags=["Reviews"],
     summary="List applications awaiting human review (HITL queue)",
+    dependencies=[Depends(require_session)],
 )
 def list_reviews(db: Session = Depends(get_db)) -> List[Application]:
-    return ATSRepository(db).list_needs_review()
+    return _with_apply_links(ATSRepository(db).list_needs_review())
 
 
 @app.post(
@@ -204,6 +293,7 @@ def list_reviews(db: Session = Depends(get_db)) -> List[Application]:
     response_model=Application,
     tags=["Reviews"],
     summary="Resolve a staged review into a confirmed state",
+    dependencies=[Depends(require_session)],
 )
 def resolve_review(
     application_id: str,
@@ -225,7 +315,7 @@ def resolve_review(
         payload.confirmed_state.value,
         payload.note or "no note",
     )
-    return resolved
+    return _with_apply_links([resolved])[0]
 
 
 @app.get(
@@ -233,9 +323,10 @@ def resolve_review(
     response_model=List[Opportunity],
     tags=["Opportunities"],
     summary="List discovered job opportunities (leads)",
+    dependencies=[Depends(require_session)],
 )
 def list_opportunities(db: Session = Depends(get_db)) -> List[Opportunity]:
-    return ATSRepository(db).list_opportunities()
+    return _with_apply_links(ATSRepository(db).list_opportunities())
 
 
 # ---------------------------------------------------------------------------
@@ -290,6 +381,7 @@ class RejectProposalRequest(BaseModel):
     response_model=List[CalendarEventProposal],
     tags=["Calendar"],
     summary="List calendar event proposals (HITL staging queue)",
+    dependencies=[Depends(require_session)],
 )
 def list_calendar_proposals(
     status_filter: Optional[ProposalStatus] = Query(default=None, alias="status"),
@@ -304,6 +396,7 @@ def list_calendar_proposals(
     status_code=status.HTTP_201_CREATED,
     tags=["Calendar"],
     summary="Stage a calendar event proposal for an application",
+    dependencies=[Depends(require_session)],
 )
 def propose_calendar_event(
     application_id: str,
@@ -332,6 +425,7 @@ def propose_calendar_event(
     response_model=CalendarEventProposal,
     tags=["Calendar"],
     summary="Approve a proposal and create the external calendar event",
+    dependencies=[Depends(require_session)],
 )
 def approve_calendar_proposal(
     proposal_id: str,
@@ -355,6 +449,7 @@ def approve_calendar_proposal(
     response_model=CalendarEventProposal,
     tags=["Calendar"],
     summary="Reject a pending calendar proposal",
+    dependencies=[Depends(require_session)],
 )
 def reject_calendar_proposal(
     proposal_id: str,

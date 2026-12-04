@@ -63,14 +63,19 @@ CareerSync uses **SQLite** as its operational relational database engine, manage
                                      +----------------------------+
 
 +------------------------+           +------------------------+
-|   processed_messages   |           |    auth_credentials    |
+|   processed_messages   |           |    user_preferences     |
 +------------------------+           +------------------------+
 | PK message_id (String) |           | PK user_id (String)    |
-|    processed_at (DTime)|           |    provider (String)   |
-|    status (String)     |           |    tokens_json (Text)  |
-+------------------------+           |    updated_at (DTime)  |
-                                     +------------------------+
+|    payload_hash (Str)  |           |    display_name (String)|
+|    processed_at (DTime)|           |    updated_at (DTime)  |
+|    status (String)     |           +------------------------+
++------------------------+
 ```
+
+`user_preferences` is standalone: it stores per-account UI preferences (currently only
+`display_name`) and has no foreign keys, because `user_id` is the account email rather than
+an internal surrogate key. Passwords live in `user_accounts` as salted PBKDF2 hashes; sessions
+are held server-side in memory and are never persisted to disk.
 
 ---
 
@@ -127,6 +132,16 @@ Stages calendar events derived from applications for human-in-the-loop approval.
 * `provider` / `provider_event_id` (`VARCHAR`): Provider name and created external event id.
 * `note` (`TEXT`): Reviewer note or provider error message.
 * `created_at` / `decided_at` (`DATETIME`): Staging and decision timestamps.
+
+### 3.6 `user_preferences` Table
+Stores the editable part of a user's identity. Created for the account-identity work; there is no
+`auth_credentials` table, and provider tokens are never persisted to disk.
+* `user_id` (`VARCHAR`, Primary Key): The authenticated account email.
+* `display_name` (`VARCHAR`, Nullable): User-editable label shown in the dashboard header and
+  account panel. Read/written only through `GET` / `PATCH /auth/me`.
+* `updated_at` (`DATETIME`): Last modification timestamp.
+
+The identity itself (`user_id`, `email`) is provider-issued and **not** user-writable.
 
 ---
 

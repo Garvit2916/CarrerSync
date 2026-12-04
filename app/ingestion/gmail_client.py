@@ -66,7 +66,12 @@ class GmailClient(EmailProviderClient):
             google_credentials = Credentials(
                 token=self.credentials.tokens.access_token,
                 refresh_token=self.credentials.tokens.refresh_token,
-                token_uri="https://oauth2.googleapis.com/token",
+                token_uri=(
+                    self.credentials.tokens.token_uri
+                    or "https://oauth2.googleapis.com/token"
+                ),
+                client_id=self.credentials.tokens.client_id,
+                client_secret=self.credentials.tokens.client_secret,
                 scopes=self.credentials.tokens.scope.split()
                 if self.credentials.tokens.scope
                 else None,

@@ -71,7 +71,7 @@ The trajectory of CareerSync is structured across 18 frozen deliverables:
 ### Phase 1: Core Automation, ATS State Engine & Reliability
 * **D0: Product & System Contract** — Architecture specification, policy definition, and non-negotiable system contracts.
 * **D1: Project Foundation & Architecture Skeleton** — Multi-layer modular codebase, configuration schemas, Docker setup, and testing setup.
-* **D2: Gmail Authentication, Ingestion & Presidio Redaction Boundary** — Google OAuth PKCE authentication, Gmail message parser, and mandatory fail-closed Presidio PII redaction.
+* **D2: Gmail Ingestion & Presidio Redaction Boundary** — optional pre-issued token ingestion, Gmail message parser, mandatory fail-closed Presidio PII redaction, and local account authentication for the web dashboard.
 * **D3: Career Email Intelligence Pipeline** — Local Ollama LLM integration, Pydantic schemas, and structured extraction prompt builders.
 * **D4: Pipeline Validation Checkpoint** — Hand-labeled benchmark dataset evaluation and formal GO/NO-GO gate decision.
 * **D5: Career Domain & ATS State Model** — 9-state lifecycle model, deterministic transition validator, 6-tier entity matcher, and SQLite database repository.

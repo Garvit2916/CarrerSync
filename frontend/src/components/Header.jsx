@@ -1,7 +1,23 @@
 import React from 'react';
 import { Search, Bell, ChevronDown } from 'lucide-react';
 
-export default function Header({ searchQuery, setSearchQuery, reviewCount, onOpenReviewModal, activeTab }) {
+/** Derives up to two uppercase initials from a display name. */
+function initialsOf(name) {
+  const tokens = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return 'CS';
+  if (tokens.length === 1) return tokens[0].slice(0, 2).toUpperCase();
+  return (tokens[0][0] + tokens[tokens.length - 1][0]).toUpperCase();
+}
+
+export default function Header({
+  searchQuery,
+  setSearchQuery,
+  reviewCount,
+  onOpenReviewModal,
+  activeTab,
+  account,
+  onOpenAccount,
+}) {
   return (
     <header className="top-header">
       <div className="header-title-section">
@@ -39,11 +55,19 @@ export default function Header({ searchQuery, setSearchQuery, reviewCount, onOpe
           {reviewCount > 0 && <span className="notification-badge">{reviewCount}</span>}
         </button>
 
-        {/* Local initials avatar: the previous Unsplash URL broke offline */}
-        <div className="user-avatar" title="Candidate (local profile)">
-          <span className="avatar-initials">CS</span>
+        {/* Real account identity; opens the account panel */}
+        <button
+          className="user-avatar"
+          onClick={onOpenAccount}
+          title={account?.email ? `Signed in as ${account.email}` : 'Account settings'}
+          style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', border: 'none', cursor: 'pointer', background: 'transparent' }}
+        >
+          <span className="avatar-initials">{initialsOf(account?.display_name)}</span>
+          <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#334155', maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {account?.display_name || 'Candidate'}
+          </span>
           <ChevronDown size={14} style={{ color: '#64748B' }} />
-        </div>
+        </button>
       </div>
     </header>
   );

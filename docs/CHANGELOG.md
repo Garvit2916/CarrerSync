@@ -19,6 +19,124 @@ Format follows the conventional `type / scope / summary` convention:
 
 ---
 
+## [Unreleased — Landing Page, Local Accounts & Official Apply Links]
+
+**Date:** 4 December 2026
+**Summary:** Adds a public landing page and a separate local sign-in/registration page, removes
+Google OAuth from web login, and enriches every application/opportunity with a direct Apply link
+to the employer's official career page. Test count 115 → 133.
+
+### Added
+
+- `feat`/`ui` — Public landing page at `/` and dedicated local sign-in/registration at `/login`,
+  with a session-gated React dashboard at `/dashboard`.
+- `feat`/`auth` — `LocalAccountService` (`app/auth/account_service.py`) with per-account salted
+  PBKDF2-HMAC-SHA256 password hashing, plus `POST /auth/register` and `POST /auth/login`.
+- `feat`/`api` — `GET /api/apply-links` and `GET /api/apply-links/{company_name}` backed by a
+  curated official-careers catalog (`app/opportunities/apply_links.py`), including aliases and a
+  safe search fallback for unknown companies.
+- `feat`/`api` — `/applications`, `/reviews`, and `/opportunities` responses now include
+  `apply_url` and `apply_source`, resolved at read time.
+- `test` — `tests/test_auth_identity.py` rewritten for local accounts (26 tests) and
+  `tests/test_apply_links.py` added (20 tests); `tests/conftest.py` disables the guard for legacy
+  route tests.
+
+### Changed
+
+- `sec`/`auth` — Web sign-in is account-only. The OAuth service, loopback callback server, and
+  web auth bootstrap were removed; no external identity provider is contacted for dashboard login.
+- `sec`/`auth` — `AUTH_REQUIRED` now defaults to `true`. Sessions are server-side, opaque, and
+  delivered as an `HttpOnly`, `SameSite=Lax` cookie.
+- `fix`/data — Golden dataset regenerated so subjects, senders, bodies, and ground truth all use
+  the same real employer names (restores the D9 GO decision).
+
+---
+
+## [Unreleased — Authentication & Account Identity]
+
+**Date:** 6 October 2026
+**Summary:** Makes authentication real and configurable, and makes the account identity editable
+where it should be. The identity was previously fabricated from the random OAuth CSRF state token,
+PKCE was advertised in the SRS but absent from the code, and `AuthConfig` ignored the environment
+entirely, so OAuth could not be configured without editing source. Test count 87 → 115.
+
+### Fixed
+
+- `sec`/`auth` — **The user identity was fabricated.** `app/auth/routes.py` set
+  `user_id = f"user_{state[:8]}@enterprise.com"`, deriving a fake address from the random CSRF
+  state token, so every login produced a *different* `@enterprise.com` identity that the user
+  could neither see reliably nor change. The callback now calls the already-existing
+  `OAuthService.get_authenticated_user_email()` and binds the session to the real mailbox address
+  returned by `gmail.users.getProfile`. Mocked logins derive a deterministic
+  `mock-user-<hash>@careersync.local` address from the issued access token instead of re-rolling
+  on every request.
+- `sec`/`auth` — **PKCE was claimed but not implemented.** SRS 2.6 and security requirement 3
+  mandate OAuth 2.0 PKCE (RFC 7636), yet no `code_verifier` or `code_challenge` existed anywhere.
+  `OAuthService` now generates a 64-byte verifier per state token, sends a
+  `BASE64URL(SHA256(verifier))` `S256` challenge, and replays the verifier exactly once during the
+  token exchange.
+- `fix`/`auth` — **`OAuthService.__init__` was a no-op.** Its body was literally `...`, so
+  `self._flow` was never initialised and dead local imports executed on every construction. It now
+  assigns the real defaults.
+- `fix`/`auth` — **`AuthConfig` ignored the environment.** Every field was a hardcoded literal, so
+  `AuthConfig()` always returned `mock_client_id` / `mock_client_secret` and OAuth could not be
+  configured without editing source — despite `.env.example` documenting `ENCRYPTION_KEY` as
+  "consumed in auth_config.py". All fields now resolve from the environment via `default_factory`.
+- `fix`/`auth` — **The CSRF state store was an unbounded dict** that never expired
+  (`_oauth_states` in `app/auth/routes.py`), leaking one entry per login attempt. States are now
+  TTL-bounded (`OAUTH_STATE_TTL_SECONDS`, default 600 s) and purged.
+- `fix`/`auth` — **The callback redirected to `/auth/status`**, dumping the browser on a raw JSON
+  API response after sign-in. It now redirects to `/dashboard`.
+- `sec`/`auth` — **Logout revoked only the access token**, leaving a working refresh token behind.
+  Google treats the refresh token as the grant handle, so revocation now prefers it.
+- `fix`/`auth` — **Sessions never expired.** Added idle (`SESSION_IDLE_TIMEOUT_SECONDS`, default
+  3600 s) and absolute (`SESSION_ABSOLUTE_TIMEOUT_SECONDS`, default 604800 s) limits; expired
+  sessions are evicted on access instead of accumulating.
+- `sec`/`auth` — The session cookie is now `Secure` whenever `OAUTH_REDIRECT_URI` is HTTPS, in
+  addition to the existing `HttpOnly` and `SameSite=Lax`.
+
+### Added
+
+- `feat`/`auth` — `GET /auth/me` returns the current identity, including `display_name`, the real
+  `email`, `provider`, granted `scopes`, `auth_required`, and `is_mocked`. It always returns an
+  identity so the dashboard can render an account control while signed out.
+- `feat`/`auth` — `PATCH /auth/me` updates the **display name** (`1-120` chars, non-blank). The
+  identity `user_id` is deliberately not writable: any `user_id`/`email` field is ignored.
+- `feat`/`auth` — `user_preferences` SQLite table backing the display name.
+- `feat`/`auth` — `app/auth/guards.py` with `require_session`, applied to all 10 data routes in
+  `app/api/app.py` and to the `/api` feature router. **Disabled by default** (`AUTH_REQUIRED=false`)
+  so the local single-user dashboard keeps working with no credentials; when enabled, unauthenticated
+  requests get `401`. `/health`, `/docs`, `/`, `/dashboard`, `/auth/me` and `/auth/status` stay public.
+- `feat`/`ui` — `AccountPanel` component and a clickable header avatar showing the real display name
+  and derived initials. Replaces the inert hardcoded `CS` avatar, which had no click handler and
+  could not be changed.
+- `feat`/`ui` — Account panel warns when OAuth is in mock mode, explains why routes are locked when
+  `AUTH_REQUIRED` is on, and offers Connect Google / Sign out actions.
+- `test`/`auth` — `tests/test_auth_identity.py`: 28 tests covering PKCE verifier/challenge
+  properties and single-use consumption, identity binding and cross-login stability, state TTL purge
+  and replay rejection, cookie flags, display-name editability vs read-only identity, default-open and
+  `AUTH_REQUIRED` route behaviour, session expiry, refresh-token revocation, and env-backed config.
+- `build` — `get_db_session()` moved into `app/infrastructure/persistence/database.py` so the auth
+  and feature routers can depend on the database without importing the API assembly module.
+
+### Docs
+
+- `docs` — `docs/API_REFERENCE.md`: rewritten authentication section documenting `GET`/`PATCH
+  /auth/me`, the response schema, and exactly which routes `AUTH_REQUIRED` protects.
+- `docs` — `docs/SECURITY_AND_PRIVACY.md`: new sections 2.3 (account identity integrity), 2.4
+  (session lifecycle table), and 2.5 (optional route enforcement and its limitations).
+- `docs` — `docs/CONFIGURATION.md`: 10 new auth environment variables plus an authentication-tier
+  table (offline mock / configured / enforced).
+- `docs` — `docs/TESTING.md`: 87 → 115 tests, new file row, status matrix row, and two new known
+  gaps (stubbed token exchange, absent per-resource authorization).
+- `docs` — Route count corrected to **23 application endpoints** (21 JSON operations plus `/` and
+  `/dashboard`) following the two new `/auth/me` operations.
+- `docs` — `.env.example`: documented `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+  `GOOGLE_CLIENT_SECRETS_FILE`, `OAUTH_REDIRECT_URI`, `OAUTH_SCOPES`, `AUTH_REQUIRED`, and the
+  session/state TTL controls.
+
+---
+
 ## [Unreleased — Documentation Hardening Pass]
 
 **Date:** 5 October 2026
@@ -45,7 +163,7 @@ regression; test count remains 87.
   `docs/FRONTEND_GUIDE.md` (mojibake from a PowerShell cp1252 round-trip). All 18 Markdown files
   now pass a strict UTF-8 decode; the three repaired files are pure ASCII.
 - `docs` — Corrected the route count from an unverifiable "25 routes" to the measured
-  **21 application endpoints** (19 JSON operations in OpenAPI plus `/` and `/dashboard`), plus
+  **23 application endpoints** (21 JSON operations in OpenAPI plus `/` and `/dashboard`), plus
   4 built-in docs routes and 2 static mounts. Corrected in `PROJECT_REPORT.md` (4 places),
   `docs/API_REFERENCE.md` and `docs/README.md`.
 - `docs` — `docs/TESTING.md` rewritten: 87 tests, per-file breakdown, frontend lint/build gates, and

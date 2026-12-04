@@ -13,9 +13,10 @@ import AIEmailModal from './components/AIEmailModal';
 import CreateAppModal from './components/CreateAppModal';
 import ReviewQueueModal from './components/ReviewQueueModal';
 import ProfileView from './components/ProfileView';
-import API_BASE from './api';
+import AccountPanel from './components/AccountPanel';
+import API_BASE, { fetchAccount } from './api';
 
-export default function App() {
+export default function App({ onSignedOut }) {
   const [activeTab, setActiveTab] = useState('applications');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [viewMode, setViewMode] = useState('table');
@@ -36,8 +37,10 @@ export default function App() {
 
   const [selectedAppForRAG, setSelectedAppForRAG] = useState(null);
   const [selectedAppForAIDraft, setSelectedAppForAIDraft] = useState(null);
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showReviewModal, setShowReviewModal] = useState(false);
+const [showCreateModal, setShowCreateModal] = useState(false);
+const [showReviewModal, setShowReviewModal] = useState(false);
+const [account, setAccount] = useState(null);
+const [showAccountPanel, setShowAccountPanel] = useState(false);
 
   const flash = useCallback((message) => {
     setToast(message);
@@ -55,7 +58,9 @@ export default function App() {
     } catch (err) {
       setApplications([]);
       setApiError(
-        `Cannot reach the CareerSync API at ${API_BASE}. Start it with: uvicorn app.api.app:app`
+        err instanceof TypeError
+          ? `Cannot reach the CareerSync API at ${API_BASE}. Start it with: uvicorn app.api.app:app`
+          : `Could not load applications: ${err.message}`
       );
       return [];
     }
@@ -68,8 +73,8 @@ export default function App() {
         const data = await res.json();
         setReviewsCount(Array.isArray(data) ? data.length : 0);
       }
-    } catch (err) {
-      /* the banner already reports connectivity problems */
+    } catch {
+      // The connectivity banner from fetchApplications already reports this.
     }
   }, []);
 
@@ -112,7 +117,8 @@ export default function App() {
           if (!res.ok) return [app.id, null];
           const data = await res.json();
           return [app.id, data.match_score];
-        } catch (_) {
+        } catch {
+          // One unavailable score must not break the whole table.
           return [app.id, null];
         }
       })
@@ -128,14 +134,38 @@ export default function App() {
     setLoading(false);
   }, [fetchApplications, fetchReviewCount, fetchScores]);
 
+  // These two effects synchronise React with the remote API, which is the canonical
+  // use of an effect: the trigger is component lifecycle, not a user event, and the
+  // state that changes is server data that cannot be derived during render. The rule
+  // flags the leading setLoading/setLoadingExtras flag; those calls are the intended
+  // request-in-flight indicator, and the actual data setStates run after an await.
+  /* eslint-disable react/set-state-in-effect */
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, [loadAll]);
 
   useEffect(() => {
-    if (activeTab === 'opportunities') fetchOpportunities();
-    if (activeTab === 'calendar') fetchProposals();
+    if (activeTab === 'opportunities') void fetchOpportunities();
+    if (activeTab === 'calendar') void fetchProposals();
   }, [activeTab, fetchOpportunities, fetchProposals]);
+  /* eslint-enable react/set-state-in-effect */
+
+  const loadAccount = useCallback(async () => {
+    try {
+      setAccount(await fetchAccount());
+    } catch {
+      // Identity is non-critical: keep the dashboard usable when it is unavailable.
+      setAccount(null);
+    }
+  }, []);
+
+  // Identity is fetched once on mount and then refreshed explicitly by the account
+  // panel. Same lifecycle-sync rationale as the effects above.
+  /* eslint-disable react/set-state-in-effect */
+  useEffect(() => {
+    void loadAccount();
+  }, [loadAccount]);
+  /* eslint-enable react/set-state-in-effect */
 
   const refreshAll = useCallback(async () => {
     const rows = await fetchApplications();
@@ -152,7 +182,7 @@ export default function App() {
       });
       if (!res.ok) {
         let detail = `HTTP ${res.status}`;
-        try { detail = (await res.json()).detail || detail; } catch (_) { /* keep */ }
+        try { detail = (await res.json()).detail || detail; } catch { /* not JSON; keep status */ }
         flash(`Failed: ${detail}`);
         return;
       }
@@ -224,6 +254,8 @@ export default function App() {
           reviewCount={reviewsCount}
           onOpenReviewModal={() => setShowReviewModal(true)}
           activeTab={activeTab}
+          account={account}
+          onOpenAccount={() => setShowAccountPanel(true)}
         />
 
         {apiError && (
@@ -297,6 +329,15 @@ export default function App() {
 
       {selectedAppForAIDraft && (
         <AIEmailModal app={selectedAppForAIDraft} onClose={() => setSelectedAppForAIDraft(null)} />
+      )}
+
+      {showAccountPanel && (
+        <AccountPanel
+          account={account}
+          onClose={() => setShowAccountPanel(false)}
+          onAccountChange={setAccount}
+          onSignedOut={onSignedOut}
+        />
       )}
 
       {showCreateModal && (

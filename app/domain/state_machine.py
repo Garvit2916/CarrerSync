@@ -22,11 +22,13 @@ ALLOWED_TRANSITIONS = {
         ApplicationLifecycleState.INTERESTED,
         ApplicationLifecycleState.APPLIED,
         ApplicationLifecycleState.EXPIRED,
+        ApplicationLifecycleState.WITHDRAWN,
     },
     ApplicationLifecycleState.INTERESTED: {
         ApplicationLifecycleState.INTERESTED,
         ApplicationLifecycleState.APPLIED,
         ApplicationLifecycleState.EXPIRED,
+        ApplicationLifecycleState.WITHDRAWN,
     },
     ApplicationLifecycleState.APPLIED: {
         ApplicationLifecycleState.APPLIED,
@@ -35,6 +37,7 @@ ALLOWED_TRANSITIONS = {
         ApplicationLifecycleState.OFFER_SELECTED,
         ApplicationLifecycleState.REJECTED,
         ApplicationLifecycleState.WITHDRAWN,
+        ApplicationLifecycleState.EXPIRED,
     },
     ApplicationLifecycleState.ASSESSMENT: {
         ApplicationLifecycleState.ASSESSMENT,
@@ -49,9 +52,12 @@ ALLOWED_TRANSITIONS = {
         ApplicationLifecycleState.OFFER_SELECTED,
         ApplicationLifecycleState.REJECTED,
         ApplicationLifecycleState.WITHDRAWN,
+        ApplicationLifecycleState.EXPIRED,
     },
     ApplicationLifecycleState.OFFER_SELECTED: {
         ApplicationLifecycleState.OFFER_SELECTED,
+        ApplicationLifecycleState.REJECTED,
+        ApplicationLifecycleState.EXPIRED,
         ApplicationLifecycleState.WITHDRAWN,
     },
     ApplicationLifecycleState.REJECTED: {

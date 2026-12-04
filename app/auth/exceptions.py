@@ -22,11 +22,16 @@ class CredentialStoreError(AuthError):
     pass
 
 
-class OAuthCallbackError(AuthError):
-    """Raised when OAuth 2.0 web authorization code exchange callback fails."""
+class SessionExpiredError(AuthError):
+    """Raised when a user authentication session has expired or is invalid."""
     pass
 
 
-class SessionExpiredError(AuthError):
-    """Raised when a user authentication session has expired or is invalid."""
+class AccountAlreadyExistsError(AuthError):
+    """Raised when a local account email is already registered."""
+    pass
+
+
+class InvalidCredentialsError(AuthenticationError):
+    """Raised when local account credentials fail validation."""
     pass

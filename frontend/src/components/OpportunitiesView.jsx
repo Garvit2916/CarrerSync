@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, Building2, Briefcase } from 'lucide-react';
+import { Compass, Building2, Briefcase, ExternalLink } from 'lucide-react';
 
 /**
  * Shows leads discovered by the ingestion pipeline (/opportunities).
@@ -32,6 +32,7 @@ export default function OpportunitiesView({ opportunities, loading }) {
             <th>Platform</th>
             <th>Discovered</th>
             <th>Status</th>
+            <th>Apply</th>
           </tr>
         </thead>
         <tbody>
@@ -55,6 +56,25 @@ export default function OpportunitiesView({ opportunities, loading }) {
                 <span className="status-pill review">
                   {opp.is_promoted ? 'Promoted' : 'Lead'}
                 </span>
+              </td>
+              <td>
+                {opp.apply_url ? (
+                  <a
+                    className="apply-link"
+                    href={opp.apply_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={
+                      opp.apply_source === 'official-careers'
+                        ? `Official ${opp.company_name} careers page`
+                        : 'Search for the official careers page'
+                    }
+                  >
+                    Apply <ExternalLink size={13} />
+                  </a>
+                ) : (
+                  <span style={{ color: '#94A3B8' }}>—</span>
+                )}
               </td>
             </tr>
           ))}

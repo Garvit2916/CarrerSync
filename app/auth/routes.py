@@ -1,135 +1,258 @@
 """
-FastAPI router definition exposing production-grade OAuth 2.0 Web Authentication endpoints.
+Local account authentication endpoints.
+
+Sign-in is email + password only. No external identity provider, OAuth
+callback, or provider-issued token is involved in the browser session.
 """
 
-import uuid
-import logging
-from typing import Dict, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
+from __future__ import annotations
 
-from app.auth.exceptions import AuthError
-from app.auth.interfaces import AuthProvider, CredentialStore, SessionManager
-from app.auth.models import AuthStatus, OAuthToken, UserCredentials
-from app.auth.oauth_service import OAuthService
-from app.auth.credential_store import MemoryCredentialStore
+import logging
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.orm import Session
+
+from app.auth.account_service import LocalAccountService
+from app.auth.exceptions import AccountAlreadyExistsError, InvalidCredentialsError
+from app.auth.guards import require_authenticated_session
+from app.auth.models import AccountProfile, AccountProfileUpdate, AuthStatus
 from app.auth.session_manager import SessionManagerImpl
+from app.infrastructure.config.auth_config import AuthConfig
+from app.infrastructure.persistence.database import get_db_session
 
 logger = logging.getLogger(__name__)
 
-# Temporary in-memory store for CSRF state parameters
-_oauth_states: Dict[str, str] = {}
-
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-# Global singleton dependencies for FastAPI router DI injection
-_auth_service = OAuthService()
-_credential_store = MemoryCredentialStore()
-_session_manager = SessionManagerImpl(credential_store=_credential_store, auth_provider=_auth_service)
+_auth_config = AuthConfig()
+_account_service = LocalAccountService(config=_auth_config)
+_session_manager = SessionManagerImpl(config=_auth_config)
 
 
-def get_auth_service() -> AuthProvider:
-    return _auth_service
+def get_auth_config() -> AuthConfig:
+    return _auth_config
 
 
-def get_credential_store() -> CredentialStore:
-    return _credential_store
+def get_account_service() -> LocalAccountService:
+    return _account_service
 
 
-def get_session_manager() -> SessionManager:
+def get_session_manager() -> SessionManagerImpl:
     return _session_manager
 
 
-@router.get("/login", summary="Initiate OAuth 2.0 Web Authorization Flow")
-def login(
+class RegisterRequest(BaseModel):
+    """Payload for creating a local account."""
+
+    email: EmailStr
+    password: str = Field(..., min_length=6, max_length=128)
+    display_name: Optional[str] = Field(default=None, max_length=120)
+
+
+class LoginRequest(BaseModel):
+    """Payload for local account sign-in."""
+
+    email: EmailStr
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+def _set_session_cookie(response: Response, session_id: str) -> None:
+    response.set_cookie(
+        key="session_id",
+        value=session_id,
+        httponly=True,
+        samesite="lax",
+        secure=_auth_config.cookie_secure,
+        max_age=_auth_config.session_absolute_timeout_seconds,
+        path="/",
+    )
+
+
+def _profile(
+    *,
+    is_authenticated: bool,
+    user_id: str,
+    display_name: str,
+    email: Optional[str] = None,
+) -> AccountProfile:
+    return AccountProfile(
+        is_authenticated=is_authenticated,
+        user_id=user_id,
+        display_name=display_name,
+        email=email,
+        provider="local",
+        auth_required=_auth_config.auth_required,
+    )
+
+
+def _signed_out_profile() -> AccountProfile:
+    return _profile(
+        is_authenticated=False,
+        user_id="",
+        display_name="Guest",
+        email=None,
+    )
+
+
+def _resolve_identity(
     request: Request,
-    provider: str = Query("gmail", description="Target email provider"),
-    auth_service: AuthProvider = Depends(get_auth_service)
-):
-    """
-    Generates OAuth 2.0 web authorization URL and redirects browser to login.
-    """
-    state_token = f"state_{uuid.uuid4().hex}"
-    _oauth_states[state_token] = provider
+    db: Session,
+    session_manager: SessionManagerImpl,
+    account_service: LocalAccountService,
+) -> AccountProfile:
+    """Builds the identity payload for the current session."""
+    session = session_manager.get_active_session(request.cookies.get("session_id"))
+    if session is None:
+        return _signed_out_profile()
 
-    auth_url = auth_service.generate_authorization_url(state=state_token)
-    logger.info(f"Initiated OAuth login redirect for provider '{provider}' (State: {state_token[:8]}...).")
-    return RedirectResponse(url=auth_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+    account = account_service.get(db, session.user_id)
+    if account is None:
+        session_manager.terminate_session(session.session_id)
+        return _signed_out_profile()
+
+    return _profile(
+        is_authenticated=True,
+        user_id=account.email,
+        display_name=account.display_name,
+        email=account.email,
+    )
 
 
-@router.get("/callback", summary="OAuth 2.0 Web Authorization Callback")
-def callback(
+@router.post(
+    "/register",
+    response_model=AccountProfile,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a local account and start a session",
+)
+def register(
+    payload: RegisterRequest,
     response: Response,
-    code: Optional[str] = Query(None, description="Authorization code from OAuth provider"),
-    state: Optional[str] = Query(None, description="CSRF state parameter"),
-    error: Optional[str] = Query(None, description="Error parameter if user denied access"),
-    auth_service: AuthProvider = Depends(get_auth_service),
-    credential_store: CredentialStore = Depends(get_credential_store),
-    session_manager: SessionManager = Depends(get_session_manager)
-):
-    """
-    Handles OAuth 2.0 web callback redirect, exchanges code for tokens, saves credentials, and sets session cookie.
-    """
-    if error:
-        logger.warning(f"OAuth authorization denied by user or provider: {error}")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"OAuth authorization error: {error}")
-
-    if not code or not state:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing authorization code or state token.")
-
-    if state not in _oauth_states:
-        logger.warning(f"Invalid or expired OAuth state token '{state}'.")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid CSRF state token.")
-
-    provider = _oauth_states.pop(state)
+    db: Session = Depends(get_db_session),
+    account_service: LocalAccountService = Depends(get_account_service),
+    session_manager: SessionManagerImpl = Depends(get_session_manager),
+) -> AccountProfile:
+    if not _auth_config.registration_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account registration is disabled on this deployment.",
+        )
 
     try:
-        token: OAuthToken = auth_service.exchange_code_for_tokens(code=code, state=state)
-        user_id = f"user_{state[:8]}@enterprise.com"  # Example user ID extracted from token or default profile
-
-        user_credentials = UserCredentials(
-            user_id=user_id,
-            provider=provider,
-            tokens=token
+        account = account_service.register(
+            db,
+            email=str(payload.email),
+            password=payload.password,
+            display_name=payload.display_name,
         )
-        credential_store.save_credentials(user_credentials)
+    except AccountAlreadyExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except InvalidCredentialsError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-        session = session_manager.create_session(credentials=user_credentials)
+    session = session_manager.create_session(account.email)
+    _set_session_cookie(response, session.session_id)
+    return _profile(
+        is_authenticated=True,
+        user_id=account.email,
+        display_name=account.display_name,
+        email=account.email,
+    )
 
-        response = RedirectResponse(url="/auth/status", status_code=status.HTTP_302_FOUND)
-        response.set_cookie(key="session_id", value=session.session_id, httponly=True, samesite="lax")
-        logger.info(f"OAuth callback successful for user '{user_id}'. Session created.")
-        return response
-    except AuthError as exc:
-        logger.error(f"OAuth callback processing failed: {exc}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+
+@router.post(
+    "/login",
+    response_model=AccountProfile,
+    summary="Sign in with a local account",
+)
+def login(
+    payload: LoginRequest,
+    response: Response,
+    db: Session = Depends(get_db_session),
+    account_service: LocalAccountService = Depends(get_account_service),
+    session_manager: SessionManagerImpl = Depends(get_session_manager),
+) -> AccountProfile:
+    try:
+        account = account_service.authenticate(
+            db,
+            email=str(payload.email),
+            password=payload.password,
+        )
+    except InvalidCredentialsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+        ) from exc
+
+    session = session_manager.create_session(account.email)
+    _set_session_cookie(response, session.session_id)
+    logger.info("Local sign-in succeeded for '%s'.", account.email)
+    return _profile(
+        is_authenticated=True,
+        user_id=account.email,
+        display_name=account.display_name,
+        email=account.email,
+    )
 
 
-@router.post("/logout", summary="Terminate Authenticated Session & Revoke Tokens")
+@router.post("/logout", summary="Terminate the current session")
 def logout(
     request: Request,
     response: Response,
-    session_manager: SessionManager = Depends(get_session_manager)
-):
-    """
-    Terminates session, revokes tokens, deletes credentials, and clears session cookie.
-    """
-    session_id = request.cookies.get("session_id")
-    if session_id:
-        session_manager.terminate_session(session_id)
-        response.delete_cookie("session_id")
-        logger.info(f"Successfully logged out session '{session_id[:12]}...'.")
-
+    session_manager: SessionManagerImpl = Depends(get_session_manager),
+) -> dict:
+    session_manager.terminate_session(request.cookies.get("session_id"))
+    response.delete_cookie("session_id", path="/")
     return {"message": "Successfully logged out."}
 
 
-@router.get("/status", response_model=AuthStatus, summary="Check Authentication Status")
+@router.get(
+    "/status",
+    response_model=AuthStatus,
+    summary="Check authentication status",
+)
 def auth_status(
     request: Request,
-    session_manager: SessionManager = Depends(get_session_manager)
-):
-    """
-    Returns current web authentication status for session.
-    """
-    session_id = request.cookies.get("session_id")
-    return session_manager.get_auth_status(session_id=session_id)
+    session_manager: SessionManagerImpl = Depends(get_session_manager),
+) -> AuthStatus:
+    return session_manager.get_auth_status(request.cookies.get("session_id"))
+
+
+@router.get(
+    "/me",
+    response_model=AccountProfile,
+    summary="Current account identity",
+)
+def read_me(
+    request: Request,
+    db: Session = Depends(get_db_session),
+    session_manager: SessionManagerImpl = Depends(get_session_manager),
+    account_service: LocalAccountService = Depends(get_account_service),
+) -> AccountProfile:
+    return _resolve_identity(request, db, session_manager, account_service)
+
+
+@router.patch(
+    "/me",
+    response_model=AccountProfile,
+    summary="Update the editable display name",
+)
+def update_me(
+    payload: AccountProfileUpdate,
+    request: Request,
+    db: Session = Depends(get_db_session),
+    session_manager: SessionManagerImpl = Depends(get_session_manager),
+    account_service: LocalAccountService = Depends(get_account_service),
+    session=Depends(require_authenticated_session),
+) -> AccountProfile:
+    if not payload.display_name.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="Display name must not be blank.",
+        )
+    try:
+        account_service.update_display_name(db, session.user_id, payload.display_name)
+    except InvalidCredentialsError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    return _resolve_identity(request, db, session_manager, account_service)

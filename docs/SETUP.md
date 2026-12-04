@@ -84,18 +84,31 @@ CareerSync requires a running Ollama server for AI entity extraction (D3):
 
 ---
 
-## 4. Google OAuth 2.0 Credentials Setup (Optional for Live Mode)
+## 4. Local Account & Optional Gmail Token Setup
 
-To run in live mode with Gmail ingestion:
+### 4.1 Web sign-in (required for the dashboard)
 
-1. Go to [Google Cloud Console](https://console.cloud.google.com/).
-2. Create a new OAuth 2.0 Client ID with application type **Desktop app**.
-3. Download the credentials JSON file.
-4. Save the file to the repository path:
-   ```text
-   credentials/google_oauth_client.json
-   ```
-5. On initial execution with `--live`, a browser window will open requesting Gmail authorization (`https://www.googleapis.com/auth/gmail.modify`). OAuth tokens will be cached locally in `auth_credentials.db`.
+The dashboard uses local email + password accounts. No Google Cloud project or OAuth client
+is needed.
+
+1. Start the API (see 5.5) and open `http://127.0.0.1:8000/login`.
+2. Choose **Create account**, enter an email, a password of at least `PASSWORD_MIN_LENGTH`
+   characters (default 8), and an optional display name.
+3. You are signed in and redirected to the dashboard.
+
+Registration can be locked after provisioning by setting `REGISTRATION_ENABLED=false`.
+`AUTH_REQUIRED` defaults to `true`; set it to `false` only for a deliberate no-sign-in demo.
+
+### 4.2 Optional Gmail ingestion (CLI)
+
+Live email ingestion consumes an **already-issued** token file; CareerSync does not open a
+browser consent screen.
+
+1. Issue a Gmail token with the `gmail.modify` scope using your preferred Google tooling.
+2. Save it as `credentials/token.json`, or point `GMAIL_TOKEN_FILE` at another path.
+3. Run `python main.py --live --limit 10`.
+
+Without a token file, ingestion is skipped and every dashboard feature remains usable.
 
 ---
 
@@ -105,7 +118,7 @@ To run in live mode with Gmail ingestion:
 ```bash
 pytest
 ```
-*(Runs 87 test cases across unit, state machine, matcher, API, persistence, feature-layer, and integration tests)*
+*(Runs 133 test cases across unit, state machine, matcher, API, persistence, feature-layer, auth/apply-link, and integration tests)*
 
 ### 5.2 Single Execution Cycle (Dry-Run Mode)
 ```bash
@@ -124,6 +137,18 @@ Processes up to 10 emails, applying real Gmail labels and database updates.
 python main.py --daemon --limit 5
 ```
 Runs a continuous polling loop processing emails in batches. Press `Ctrl+C` for graceful shutdown.
+
+### 5.5 Run the Web App (Landing → Sign-In → Dashboard)
+```bash
+uvicorn app.api.app:app --reload --host 127.0.0.1 --port 8000
+```
+* Landing page: `http://127.0.0.1:8000/`
+* Sign-in / registration: `http://127.0.0.1:8000/login`
+* Dashboard: `http://127.0.0.1:8000/dashboard`
+* API docs: `http://127.0.0.1:8000/docs`
+
+For frontend development, run `npm install && npm run dev` in `frontend/` (Vite proxies API
+calls to `:8000`). Use `npm run build` to produce `frontend/dist`, which FastAPI serves.
 
 ---
 

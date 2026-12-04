@@ -11,7 +11,7 @@ The implemented system follows a multi-tier, modular architecture designed for h
 ```text
                                +----------------------------------------+
                                |        External Systems & Services     |
-                               |  - Google OAuth 2.0 / Gmail REST API   |
+                               |  - Gmail REST API (optional CLI)       |
                                |  - Local Ollama LLM Service (Port 11434|
                                +-------------------+--------------------+
                                                    │
@@ -20,8 +20,8 @@ The implemented system follows a multi-tier, modular architecture designed for h
 │                                     CareerSync Core Engine                                       │
 │                                                                                                  │
 │  ┌──────────────────────────┐     ┌──────────────────────────┐     ┌──────────────────────────┐  │
-│  │   Authentication (D2)    │     │      Ingestion (D2)      │     │  Presidio Privacy (D2)   │  │
-│  │ - WebAuthBootstrap       │ ──► │ - EmailIngestionService  │ ──► │ - PIIRedactor            │  │
+│  │ Local Auth & Sessions    │     │      Ingestion (D2)      │     │  Presidio Privacy (D2)   │  │
+│  │ - LocalAccountService    │ ──► │ - EmailIngestionService  │ ──► │ - PIIRedactor            │  │
 │  │ - SessionManagerImpl     │     │ - GmailClient            │     │ - PresidioAnalyzer       │  │
 │  └──────────────────────────┘     └──────────────────────────┘     └────────────┬─────────────┘  │
 │                                                                                 │                │
@@ -59,7 +59,7 @@ The codebase under `app/` is organized into distinct functional layers:
 
 | Directory | Module Responsibility | Key Components & Files |
 |---|---|---|
-| `app/auth/` | Manages OAuth 2.0 PKCE authentication flows, credential encryption, and session lifecycle. | `oauth_service.py`, `session_manager.py`, `credential_store.py`, `web_auth_bootstrap.py` |
+| `app/auth/` | Manages local email + password accounts, PBKDF2 password hashing, route guards, and server-side session lifecycle. | `account_service.py`, `routes.py`, `guards.py`, `session_manager.py`, `credential_store.py` |
 | `app/ingestion/` | Connects to Gmail API, fetches email messages, converts payload to `StructuredEmail`, and runs mandatory Presidio PII anonymization. | `gmail_client.py`, `service.py`, `parser.py`, `redactor.py` |
 | `app/ai/` | Handles local LLM interaction via Ollama, prompt construction, structured JSON output parsing via Pydantic, and pipeline execution. | `providers/ollama.py`, `prompt_builder.py`, `parser.py`, `pipeline.py` |
 | `app/domain/` | Houses core business domain models, policy rules engine, ATS state machine, 6-tier entity matcher, and lifecycle enums. | `policy_engine.py`, `state_machine.py`, `ats_enums.py`, `ats_models.py`, `matching/entity_matcher.py` |
@@ -67,7 +67,8 @@ The codebase under `app/` is organized into distinct functional layers:
 | `app/planning/` | Fuses AI decisions with deterministic policy rules, builds folder/label plans, and outputs `ExecutionPlan`. | `orchestrator.py`, `services/decision_fusion.py`, `services/action_planning.py` |
 | `app/execution/` | Executes planned email operations (applying labels, moving folders, archiving) across email providers. | `orchestrator.py`, `providers/gmail.py`, `providers/outlook.py`, `executors/` |
 | `app/infrastructure/` | Loads YAML policy configurations, initializes database connections, and defines SQLAlchemy ORM persistence models. | `config/loader.py`, `persistence/database.py`, `persistence/orm_models.py`, `persistence/repository.py` |
-| `app/api/` | FastAPI REST surface exposing applications, audit trails, the NEEDS_REVIEW queue, review resolution, calendar HITL endpoints, the OAuth auth router, and the `/dashboard` Kanban UI. | `app.py`, `auth_router.py`, `static/index.html`, `static/app.js`, `static/styles.css` |
+| `app/api/` | FastAPI REST surface exposing applications, audit trails, the NEEDS_REVIEW queue, review resolution, calendar HITL endpoints, local-auth endpoints, apply-link resolution, and the landing/sign-in/dashboard UI. | `app.py`, `auth_router.py`, `features_router.py`, `../../frontend/src/`, `static/` (fallback) |
+| `app/opportunities/` | Curated catalog of official company career pages and the alias-aware resolver used to enrich applications/opportunities at read time. | `apply_links.py` |
 | `app/calendar/` | Derives calendar event proposals from ATS state, persists them as `PENDING`, and executes the human approve/reject workflow against a swappable provider. | `service.py`, `interfaces.py`, `models.py`, `providers/google.py`, `providers/memory.py` |
 
 ---
@@ -151,11 +152,11 @@ SQLite Database File (careersync.db)
 
 ## 5. External Integrations
 
-1. **Google Gmail REST API**:
-   - Authentication: OAuth 2.0 Web Authorization with PKCE via `app/auth/oauth_service.py` and local callback server (`oauth_callback_server.py`).
-   - Permissions Scope: `gmail.modify` (read/label/archive) and `calendar.events` (calendar writes).
+1. **Google Gmail REST API** (optional CLI ingestion):
+   - Authentication: a pre-issued token file loaded by `app/ingestion/token_loader.py`; the web app does not start an OAuth flow.
+   - Permissions Scope: `gmail.modify` (read/label/archive) for ingestion.
    - Ingestion Client: `app/ingestion/gmail_client.py`.
-   - Calendar Client: `app/calendar/providers/google.py` (writes only after human approval).
+   - Calendar Client: `app/calendar/providers/google.py` (credential-injected; writes only after human approval).
 2. **Local Ollama LLM Service**:
    - Connection: HTTP POST requests to `http://localhost:11434/api/generate`.
    - Default Model: `llama3.1:8b` (configured in `app/ai/providers/ollama.py`).

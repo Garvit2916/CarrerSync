@@ -8,18 +8,25 @@ import re
 import zipfile
 from html import unescape
 from typing import Dict, List, Optional
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.auth.guards import require_session
 from app.domain.ats_enums import ApplicationLifecycleState, ReviewStatus
 from app.domain.ats_models import Application
 from app.infrastructure.persistence.database import SessionLocal
 from app.infrastructure.persistence.repository import ATSRepository
+from app.opportunities.apply_links import ApplyLink, apply_links_for, resolve_apply_link
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["Extended Features"])
+router = APIRouter(
+    prefix="/api",
+    tags=["Extended Features"],
+    # No-op unless AUTH_REQUIRED=true; see app.auth.guards.require_session.
+    dependencies=[Depends(require_session)],
+)
 
 # Hard ceiling on resume uploads to avoid exhausting memory on a stray huge file.
 MAX_RESUME_BYTES = 5 * 1024 * 1024
@@ -337,3 +344,25 @@ def create_application(payload: CreateApplicationRequest, db: Session = Depends(
         )
     logger.info("Manually created application: %s at %s", payload.job_title, payload.company_name)
     return app_record
+
+
+@router.get(
+    "/apply-links",
+    response_model=List[ApplyLink],
+    summary="Resolve official company career-page apply links",
+)
+def list_apply_links(
+    companies: str = Query(default="", description="Comma-separated company names"),
+):
+    """Returns a de-duplicated, order-preserving set of official careers URLs."""
+    names = [name.strip() for name in companies.split(",") if name.strip()]
+    return apply_links_for(names)
+
+
+@router.get(
+    "/apply-links/{company_name}",
+    response_model=ApplyLink,
+    summary="Resolve the official career page for one company",
+)
+def get_apply_link(company_name: str) -> ApplyLink:
+    return resolve_apply_link(company_name)

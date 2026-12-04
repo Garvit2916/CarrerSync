@@ -17,7 +17,7 @@ CareerSync ingests career-related emails (job postings, assessment links, interv
 * **ATS Domain State Model & Database Persistence (D5)**: **IMPLEMENTED & TESTED**
 * **Career Synchronisation Engine (D6)**: **IMPLEMENTED & TESTED** (Full orchestrator wired into the production pipeline; role-vocabulary-aware redaction, 6-tier entity resolution, atomic writes, and contradictory-transition detection all covered by integration tests)
 * **REST API Layer (D7 backend)**: **IMPLEMENTED & TESTED** (FastAPI app exposing applications, audit trails, the NEEDS_REVIEW queue, review resolution, and the calendar HITL endpoints)
-* **Dashboard / Kanban Board UI (D7 frontend)**: **IMPLEMENTED** (dependency-free HTML/CSS/JS dashboard served at `/dashboard`, consuming the REST API — no build step required)
+* **Dashboard / Kanban Board UI (D7 frontend)**: **IMPLEMENTED** (React/Vite dashboard with a public landing page and local email + password sign-in; the legacy dependency-free dashboard remains as a fallback when no build exists)
 * **Calendar Integration + HITL Approval (D8)**: **IMPLEMENTED & TESTED** (provider-abstracted Google Calendar service with persisted `PENDING` proposals and an explicit human approve/reject workflow)
 * **Reliability & Evaluation Harness (D9)**: **IMPLEMENTED & VALIDATED** (150-email golden dataset; 100% relevance F1 / category / extraction / state accuracy, 100% idempotency and contradiction detection — see [`docs/D9_EVALUATION_REPORT.md`](docs/D9_EVALUATION_REPORT.md))
 * **Phase 2 Stateful Agents / LangGraph / Observability (D11–D17)**: **PLANNED / FUTURE ROADMAP**
@@ -32,7 +32,8 @@ CareerSync ingests career-related emails (job postings, assessment links, interv
 * **Privacy Boundary**: Microsoft Presidio (`presidio-analyzer`, `presidio-anonymizer`) with spaCy (`en_core_web_sm`)
 * **Local AI Inference**: Ollama (`llama3.1:8b` / `llama3.2`) via `requests` HTTP API
 * **Fuzzy Matching**: RapidFuzz
-* **OAuth & Ingestion**: Google API Python Client, Google Auth OAuthlib
+* **Web Authentication**: Local email + password accounts (PBKDF2-HMAC-SHA256) with server-side sessions and an HttpOnly cookie
+* **Email Ingestion (optional CLI)**: Google API Python Client, Google Auth OAuthlib using a pre-issued token file
 * **Testing Framework**: Pytest 9.1
 * **Containerization**: Docker
 
@@ -51,7 +52,7 @@ CareerSync ingests career-related emails (job postings, assessment links, interv
 │   ├── ai/                    # LLM provider, prompt builders, Pydantic parsers
 │   ├── api/                   # FastAPI application (REST API + auth router)
 │   │   └── static/            # Self-contained dashboard (index.html, app.js, styles.css)
-│   ├── auth/                  # Google OAuth 2.0 PKCE & token management
+│   ├── auth/                  # Local accounts, password hashing & web sessions
 │   ├── calendar/              # Calendar provider abstraction, Google/memory providers, HITL service
 │   ├── config/                # Policy rules YAML (policy_rules.yaml)
 │   ├── domain/                # ATS state machine, enums, entity matcher, policy engine
@@ -66,13 +67,13 @@ CareerSync ingests career-related emails (job postings, assessment links, interv
 │   ├── DEVELOPMENT_GUIDE.md   # Developer walkthrough & code navigation guide
 │   ├── SETUP.md               # Step-by-step local & Docker setup
 │   ├── TESTING.md             # Pytest harness breakdown & test metrics
-│   ├── SECURITY_AND_PRIVACY.md# Presidio boundary & OAuth security specifications
+│   ├── SECURITY_AND_PRIVACY.md# Presidio boundary & authentication security specifications
 │   ├── CONFIGURATION.md       # Policy rules & environment variable reference
 │   ├── TROUBLESHOOTING.md     # Setup, Ollama, & execution troubleshooting
 │   ├── DECISIONS.md           # Architecture Decision Records (ADRs)
 │   └── DATABASE.md            # SQLite schema, ORM models & repository contracts
 ├── scripts/                   # Utility scripts (D4 checkpoint, golden dataset, D9 evaluation)
-├── tests/                     # 71 unit and integration tests
+├── tests/                     # 133 unit and integration tests
 ├── CONTRIBUTING.md            # Lightweight engineering & PR workflows
 └── HANDOVER.md                # Operational handover & next engineering steps
 ```
@@ -84,7 +85,7 @@ CareerSync ingests career-related emails (job postings, assessment links, interv
 * **Python**: `3.12+`
 * **Package Manager**: `pip`
 * **Local LLM Service**: Ollama installed and running with model `llama3.1:8b` (or `llama3.2`)
-* **Google Cloud Console Credentials** (Optional for live mode): OAuth 2.0 Desktop credentials file located at `credentials/google_oauth_client.json`
+* **Optional Gmail token file** (CLI ingestion only): a pre-issued token JSON at `credentials/token.json` (or `GMAIL_TOKEN_FILE`). The web dashboard does not require Google credentials.
 
 ---
 
@@ -117,7 +118,7 @@ cp .env.example .env
 ```bash
 pytest
 ```
-*(Currently 71 passed, 0 failed)*
+*(Currently 133 passed, 0 failed)*
 
 ### 4. Run Application (Dry-Run Mode)
 ```bash
@@ -133,7 +134,17 @@ python main.py --live --limit 10
 ```bash
 uvicorn app.api.app:app --reload
 # Interactive OpenAPI UI: http://127.0.0.1:8000/docs
-# Application dashboard:  http://127.0.0.1:8000/dashboard
+# Landing page:            http://127.0.0.1:8000/
+# Sign in / register:      http://127.0.0.1:8000/login
+# Application dashboard:   http://127.0.0.1:8000/dashboard
+```
+
+For frontend development with hot reload:
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173, proxies API calls to :8000
+npm run build      # writes frontend/dist, served by FastAPI
 ```
 
 ### 7. Run the D9 Reliability Evaluation
@@ -159,7 +170,7 @@ docker run --rm -v ./credentials:/app/credentials careersync:latest python main.
 * 📘 [Project Guide](docs/PROJECT_GUIDE.md): Project overview, D0–D17 roadmap, current vs target architecture.
 * 🏗️ [Architecture](docs/ARCHITECTURE.md): Deep-dive into system modules, data flows, and AI vs deterministic boundaries.
 * 💻 [Development Guide](docs/DEVELOPMENT_GUIDE.md): Module responsibility mapping and "before modifying" checklists.
-* ⚙️ [Setup Guide](docs/SETUP.md): Step-by-step local environment and OAuth setup guide.
+* ⚙️ [Setup Guide](docs/SETUP.md): Step-by-step local environment, account, and optional ingestion setup.
 * 🧪 [Testing Guide](docs/TESTING.md): Pytest breakdown, test coverage reality, and D4 validation details.
 * 🔒 [Security & Privacy](docs/SECURITY_AND_PRIVACY.md): Presidio PII boundary and token security controls.
 * 🎛️ [Configuration Guide](docs/CONFIGURATION.md): Environment variable reference and `policy_rules.yaml` rules.
@@ -173,7 +184,9 @@ docker run --rm -v ./credentials:/app/credentials careersync:latest python main.
 
 ## 8. Dashboard, Calendar & Current Limitations
 
-* **Dashboard (D7)**: `/dashboard` serves a dependency-free Kanban board with a human-review queue, calendar-proposal panel, and lead list. It is intentionally build-free (no Node/React toolchain) so it runs anywhere the API runs.
-* **Calendar (D8)**: proposals are persisted as `PENDING` and are only written to a calendar after an explicit human approval. The default provider is in-memory (`CALENDAR_PROVIDER=memory`); set `CALENDAR_PROVIDER=google` to enable the Google Calendar v3 provider (requires OAuth credentials with the `calendar.events` scope).
+* **Dashboard (D7)**: `/` is a public landing page, `/login` signs in to a local account, and `/dashboard` serves the Kanban board with a human-review queue, calendar-proposal panel, lead list, and direct Apply links to official company career pages. The React/Vite build is served by FastAPI; the legacy static dashboard remains as a fallback.
+* **Authentication**: accounts are local (email + password). Passwords are salted and hashed with PBKDF2-HMAC-SHA256, sessions are server-side, and the session cookie is HttpOnly. `AUTH_REQUIRED` defaults to `true`; set it to `false` for a no-sign-in local demo.
+* **Apply links**: resolved at API read time from a curated catalog of official company career pages, so the dashboard always points at a live employer-owned destination rather than a stale job-board URL.
+* **Calendar (D8)**: proposals are persisted as `PENDING` and are only written to a calendar after an explicit human approval. The default provider is in-memory (`CALENDAR_PROVIDER=memory`); set `CALENDAR_PROVIDER=google` to enable the Google Calendar v3 provider (requires injected Google credentials with the `calendar.events` scope).
 * **AI Provider Dependency**: The Ollama extraction stage requires a reachable Ollama server (`OLLAMA_BASE_URL` / `OLLAMA_MODEL`). The ATS synchronisation path itself is deterministic and fully test-covered.
 * **Evaluation Dataset**: The D9 benchmark is synthetic but rule-aligned; it exercises classification, extraction, state transitions, idempotency, contradiction detection, and the privacy invariant end-to-end.

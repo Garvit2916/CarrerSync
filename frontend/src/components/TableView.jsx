@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, ChevronRight, CheckCircle2, Calendar } from 'lucide-react';
+import { Sparkles, ChevronRight, CheckCircle2, Calendar, ExternalLink } from 'lucide-react';
 
 export default function TableView({
   applications,
@@ -137,6 +137,35 @@ export default function TableView({
                       <Sparkles size={14} />
                       <span>AI Reply</span>
                     </button>
+
+                    {app.apply_url && (
+                      <a
+                        href={app.apply_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={
+                          app.apply_source === 'official-careers'
+                            ? `Official ${app.company_name} careers page`
+                            : 'Search for the official careers page'
+                        }
+                        style={{
+                          background: '#ECFDF5',
+                          border: 'none',
+                          borderRadius: '9999px',
+                          padding: '0.55rem 0.85rem',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          color: '#047857',
+                          textDecoration: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.35rem'
+                        }}
+                      >
+                        <ExternalLink size={14} />
+                        <span>Apply</span>
+                      </a>
+                    )}
 
                     <button
                       onClick={() => onProposeEvent(app)}

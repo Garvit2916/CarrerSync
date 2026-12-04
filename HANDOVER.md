@@ -10,14 +10,14 @@ This document serves as the primary operational handover guide for new engineers
 |---|---|---|---|
 | **D0** | Product & System Contract | **Implemented & Tested** | Documented in `PREP/MAJOR_PROJECT_OVERVIEW.md`. Rules in `app/config/policy_rules.yaml` parsed by `PolicyLoader`. |
 | **D1** | Project Foundation & Architecture Skeleton | **Implemented & Tested** | Multi-layer module tree under `app/`, `requirements.txt`, `Dockerfile`, `pytest.ini`, `main.py`. |
-| **D2** | Gmail Auth, Ingestion & Redaction Boundary | **Implemented & Tested** | OAuth 2.0 PKCE in `app/auth/`. Gmail API client in `app/ingestion/gmail_client.py`. Presidio PII boundary in `app/ingestion/redactor.py`. |
+| **D2** | Gmail Ingestion, Local Auth & Redaction Boundary | **Implemented & Tested** | Local email + password accounts and sessions in `app/auth/`. Optional Gmail token ingestion in `app/ingestion/`. Presidio PII boundary in `app/ingestion/redactor.py`. |
 | **D3** | Career Email Intelligence Pipeline | **Implemented & Tested** | Ollama local LLM integration in `app/ai/providers/ollama.py`, Pydantic models in `app/ai/models.py`. |
 | **D4** | Pipeline Validation Checkpoint | **Validated & Approved** | 25 hand-labeled email dataset (`tests/data/d4_validation_dataset.json`). Evaluated via `scripts/run_d4_checkpoint.py` (88% Precision, 100% Recall, F1 93.62%). |
 | **D5** | Career Domain & ATS State Model | **Implemented & Tested** | 9 lifecycle states in `app/domain/ats_enums.py`. State machine in `app/domain/state_machine.py`. 6-tier entity matcher in `app/domain/matching/entity_matcher.py`. ORM & repository in `app/infrastructure/persistence/`. |
 | **D6** | Career Synchronisation Engine | **Implemented & Tested** | `CareerSyncEngine` in `app/processing/sync_engine.py`, wired into `DefaultPipelineRunner` (production) and covered by integration tests: idempotency, multi-email resolution, contradictory-transition routing, and atomic persistence. |
-| **D7** | CareerSync Dashboard / Kanban Board | **Implemented & Tested** | FastAPI app in `app/api/app.py` exposes applications, audit trails, opportunities, the NEEDS_REVIEW queue, and review resolution. Self-contained dashboard served at `/dashboard` (`app/api/static/`), backed by `tests/test_api.py`. |
+| **D7** | CareerSync Dashboard / Kanban Board | **Implemented & Tested** | FastAPI app in `app/api/app.py` exposes applications, audit trails, opportunities, the NEEDS_REVIEW queue, and review resolution. React/Vite landing, sign-in, and dashboard (`frontend/`) are served by FastAPI, backed by `tests/test_api.py` and `tests/test_auth_identity.py`. |
 | **D8** | Calendar Integration + Human Approval | **Implemented & Tested** | `app/calendar/` provides a provider abstraction (`InMemoryCalendarProvider`, `GoogleCalendarProvider`), a persisted `PENDING` proposal queue, and an explicit approve/reject HITL workflow exposed at `/calendar/*`. Covered by `tests/test_calendar.py`. |
-| **D9** | Reliability & Evaluation Harness | **Implemented & Validated** | 71 unit/integration tests passing (0 failures). `scripts/generate_golden_dataset.py` produces the 150-email benchmark; `scripts/run_d9_evaluation.py` reports 100% relevance F1, category, extraction, state, idempotency and contradiction-detection accuracy. Report: `docs/D9_EVALUATION_REPORT.md`. |
+| **D9** | Reliability & Evaluation Harness | **Implemented & Validated** | 133 unit/integration tests passing (0 failures). `scripts/generate_golden_dataset.py` produces the 150-email benchmark; `scripts/run_d9_evaluation.py` reports 100% relevance F1, category, extraction, state, idempotency and contradiction-detection accuracy. Report: `docs/D9_EVALUATION_REPORT.md`. |
 | **D10**| Phase 1 Integration, Hardening & Demo | **Implemented** | CLI runner (`main.py`) supports `--live`, `--daemon`, `--limit`; Docker container ready; FastAPI REST layer + dashboard + calendar HITL populated and tested. |
 
 ---
@@ -30,8 +30,8 @@ This document serves as the primary operational handover guide for new engineers
 * **ATS Domain State Machine**: Validates transitions across 9 states and blocks illegal transitions (e.g. `REJECTED` $\rightarrow$ `INTERVIEW`), staging them as `NEEDS_REVIEW`.
 * **6-Tier Entity Resolution Matcher**: Matches incoming emails to existing applications using requisition IDs, exact company/role names, and RapidFuzz ratio thresholds.
 * **SQLite Persistence & Idempotency**: Persists application records and transition logs in `careersync.db` with duplicate message prevention, atomic transactions, WAL concurrency, and enforced unique/CHECK constraints.
-* **REST API**: FastAPI application (`app/api/app.py`) exposing `/applications`, `/applications/{id}`, `/applications/{id}/transitions`, `/reviews`, `/reviews/{id}/resolve`, `/opportunities`, `/calendar/proposals`, `/applications/{id}/calendar/propose`, `/calendar/proposals/{id}/approve|reject`, plus the OAuth `/auth/*` endpoints.
-* **Dashboard UI (D7)**: Dependency-free Kanban board served at `/dashboard` with a review queue, calendar-proposal panel, lead list, and timeline/resolve modals.
+* **REST API**: FastAPI application (`app/api/app.py`) exposing `/applications`, `/applications/{id}`, `/applications/{id}/transitions`, `/reviews`, `/reviews/{id}/resolve`, `/opportunities`, `/calendar/proposals`, `/applications/{id}/calendar/propose`, `/calendar/proposals/{id}/approve|reject`, local-account `/auth/*` endpoints, and `/api/apply-links`.
+* **Dashboard UI (D7)**: Public landing page at `/`, local sign-in/registration at `/login`, and a session-gated React Kanban dashboard at `/dashboard` with a review queue, calendar-proposal panel, lead list, and timeline/resolve modals.
 * **Calendar HITL (D8)**: Proposals are staged as `PENDING` and are only written to a calendar provider on explicit human approval; rejections and provider failures are recorded without mutating ATS state.
 * **Production Pipeline Integration**: `DefaultPipelineRunner` now invokes the D6 `CareerSyncEngine` after triage, persisting ATS state for every processed email.
 
@@ -60,7 +60,7 @@ Phase 2 (D11–D17): stateful agents, LangGraph orchestration, resume RAG,
                    MCP tooling, and observability.
 
 Operational follow-ups:
-  - Provide real Google OAuth credentials and set CALENDAR_PROVIDER=google to
+  - Inject Google Calendar credentials and set CALENDAR_PROVIDER=google to
     exercise live calendar writes (the default in-memory provider is used in tests).
   - Re-run `python scripts/run_d9_evaluation.py` after any policy/extractor change
     and keep docs/D9_EVALUATION_REPORT.md current.

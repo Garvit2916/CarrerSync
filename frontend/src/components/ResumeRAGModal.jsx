@@ -16,7 +16,7 @@ export default function ResumeRAGModal({ app, onClose }) {
       if (res.ok) {
         setCompatibility(await res.json());
       }
-    } catch (err) {
+    } catch {
       setCompatibility(null);
     }
   };
@@ -54,7 +54,7 @@ export default function ResumeRAGModal({ app, onClose }) {
 
       if (!res.ok) {
         let detail = `Upload failed (HTTP ${res.status})`;
-        try { detail = (await res.json()).detail || detail; } catch (_) { /* keep */ }
+        try { detail = (await res.json()).detail || detail; } catch { /* not JSON; keep status */ }
         setUploadError(detail);
         return;
       }

@@ -1,8 +1,8 @@
 """
-CredentialStore implementations for MVP.
+In-memory credential store used by the optional email-ingestion CLI.
 
-Persistence has been intentionally disabled.
-Only MemoryCredentialStore is active.
+Persistence is intentionally disabled; web authentication uses local accounts
+and does not store provider tokens here.
 """
 
 import logging
@@ -22,7 +22,7 @@ class MemoryCredentialStore(CredentialStore):
 
     Intended for:
         • Local development
-        • OAuth testing
+        • Credential handling tests
         • End-to-end pipeline demos
     """
 

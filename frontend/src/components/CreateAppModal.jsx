@@ -34,7 +34,7 @@ export default function CreateAppModal({ onClose, onCreated }) {
 
       if (!res.ok) {
         let detail = `Request failed (HTTP ${res.status})`;
-        try { detail = (await res.json()).detail || detail; } catch (_) { /* keep */ }
+        try { detail = (await res.json()).detail || detail; } catch { /* not JSON; keep status */ }
         setError(detail);
         return;
       }

@@ -7,7 +7,7 @@ Responsibilities
 ----------------
 - Configure logging
 - Parse CLI arguments
-- Authenticate with Google
+- Load a pre-issued Gmail token file
 - Build infrastructure dependencies
 - Construct the EmailProcessingService
 - Execute either a single processing cycle or the daemon loop
@@ -50,22 +50,19 @@ except Exception:  # pragma: no cover - dotenv optional at runtime
     pass
 
 # ----------------------------------------------------------------------
-# Authentication
+# Sessions
 # ----------------------------------------------------------------------
 
-from app.auth.credential_store import MemoryCredentialStore
-from app.auth.oauth_service import OAuthService
 from app.auth.session_manager import SessionManagerImpl
-from app.auth.web_auth_bootstrap import WebAuthBootstrap
-
-from app.infrastructure.config.auth_config import AuthConfig
 
 # ----------------------------------------------------------------------
 # Ingestion
 # ----------------------------------------------------------------------
 
+from app.ingestion.config import GmailConfig
 from app.ingestion.gmail_client import GmailClient
 from app.ingestion.service import EmailIngestionService
+from app.ingestion.token_loader import load_gmail_credentials
 
 # ----------------------------------------------------------------------
 # Processing
@@ -111,39 +108,23 @@ def build_processing_service(
     Builds the complete processing application.
     """
 
-    logger.info("Authenticating with Google...")
+    logger.info("Loading pre-issued Gmail credentials...")
 
-    auth_config = AuthConfig()
-
-    oauth_service = OAuthService(
-        config=auth_config,
+    gmail_config = GmailConfig()
+    credentials = load_gmail_credentials(
+        gmail_config.token_file,
+        scopes=gmail_config.scopes,
     )
 
-    credential_store = MemoryCredentialStore()
-
-    session_manager = SessionManagerImpl(
-        credential_store=credential_store,
-        auth_provider=oauth_service,
-    )
-
-    bootstrap = WebAuthBootstrap(
-        oauth_service=oauth_service,
-        credential_store=credential_store,
-    )
-
-    credentials = bootstrap.authenticate()
-
+    session_manager = SessionManagerImpl()
     session = session_manager.create_session(
-        credentials=credentials,
-    )
-
-    valid_credentials = session_manager.get_valid_credentials(
         user_id=credentials.user_id,
         provider=credentials.provider,
     )
 
     gmail_client = GmailClient(
-        credentials=valid_credentials,
+        credentials=credentials,
+        config=gmail_config,
     )
 
     if not gmail_client.is_authenticated:

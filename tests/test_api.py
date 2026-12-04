@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.app import app, get_db
+from app.auth import routes as auth_routes
 from app.domain.ats_enums import ApplicationLifecycleState, ReviewStatus
 from app.domain.ats_models import Application
 from app.infrastructure.persistence.database import Base

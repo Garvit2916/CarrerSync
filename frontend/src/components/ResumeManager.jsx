@@ -44,7 +44,7 @@ export default function ResumeManager({ resumeInfo, onUploaded }) {
         let detail = `Upload failed (HTTP ${res.status})`;
         try {
           detail = (await res.json()).detail || detail;
-        } catch (_) { /* keep default */ }
+        } catch { /* keep default */ }
         setError(detail);
         return;
       }

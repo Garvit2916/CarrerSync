@@ -86,11 +86,11 @@ def test_lead_creates_opportunity_and_is_deduplicated(db_session):
     repo = ATSRepository(db_session)
 
     lead = _email(
-        "New Job Opening: Backend Engineer at Globex",
-        "We are hiring a Backend Engineer at Globex.",
-        "careers@globex.com",
+        "New Job Opening: Backend Engineer at Infosys",
+        "We are hiring a Backend Engineer at Infosys.",
+        "careers@infosys.com",
         "lead-001",
-        "Globex Careers",
+        "Infosys Careers",
     )
     res1 = engine.process_email(lead)
     assert res1["action"] == "CREATED_OPPORTUNITY"
@@ -98,11 +98,11 @@ def test_lead_creates_opportunity_and_is_deduplicated(db_session):
     # A second, distinct lead email for the same company + role must not duplicate.
     res2 = engine.process_email(
         _email(
-            "New Job Opening: Backend Engineer at Globex",
-            "Following up on the Backend Engineer opening at Globex.",
-            "careers@globex.com",
+            "New Job Opening: Backend Engineer at Infosys",
+            "Following up on the Backend Engineer opening at Infosys.",
+            "careers@infosys.com",
             "lead-002",
-            "Globex Careers",
+            "Infosys Careers",
         )
     )
     assert res2["action"] == "CREATED_OPPORTUNITY"
@@ -136,11 +136,11 @@ def test_duplicate_opportunity_violates_unique_constraint(db_session):
 
     with repo.transaction():
         repo.create_opportunity(
-            Opportunity(company_name="Acme", job_title="Data Scientist", source_email_id="m-1")
+            Opportunity(company_name="TCS", job_title="Data Scientist", source_email_id="m-1")
         )
 
     with pytest.raises(IntegrityError):
         with repo.transaction():
             repo.create_opportunity(
-                Opportunity(company_name="Acme", job_title="Data Scientist", source_email_id="m-2")
+                Opportunity(company_name="TCS", job_title="Data Scientist", source_email_id="m-2")
             )
