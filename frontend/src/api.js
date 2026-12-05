@@ -78,6 +78,20 @@ export async function login(email, password) {
   return response.json();
 }
 
+/** Signs in with Google OAuth2.0 code. */
+export async function loginWithGoogle(googleCode) {
+  const response = await fetch(apiUrl('/auth/login'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ google_code: googleCode }),
+  });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response, 'Google sign in failed'));
+  }
+  return response.json();
+}
+
 /** Creates a local account and starts a session. */
 export async function register(email, password, displayName) {
   const response = await fetch(apiUrl('/auth/register'), {

@@ -61,6 +61,8 @@ class ApplicationORM(Base):
     application_ref_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     current_state: Mapped[str] = mapped_column(String, nullable=False, default="APPLIED")
     review_status: Mapped[str] = mapped_column(String, nullable=False, default="CONFIRMED")
+    criteria: Mapped[str] = mapped_column(String, nullable=False, default="applying")  # applying / interview / test
+    source: Mapped[str | None] = mapped_column(String, nullable=True)  # gmail / manual / career_fair
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,

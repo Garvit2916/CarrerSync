@@ -186,9 +186,18 @@ def _with_apply_links(items: List[Application] | List[Opportunity]):
     summary="List tracked applications",
     dependencies=[Depends(require_session)],
 )
-def list_applications(db: Session = Depends(get_db)) -> List[Application]:
+def list_applications(
+    criteria: Optional[str] = Query(
+        default=None,
+        description="Filter by criteria: applying, interview, or test",
+    ),
+    db: Session = Depends(get_db),
+) -> List[Application]:
     """Returns all applications still in the active matching pool."""
-    return _with_apply_links(ATSRepository(db).list_active_applications())
+    apps = ATSRepository(db).list_active_applications()
+    if criteria:
+        apps = [a for a in apps if getattr(a, "criteria", "applying") == criteria]
+    return _with_apply_links(apps)
 
 
 @app.get(
@@ -206,6 +215,45 @@ def get_application(application_id: str, db: Session = Depends(get_db)) -> Appli
             detail=f"Application '{application_id}' not found.",
         )
     return _with_apply_links([application])[0]
+
+@app.patch(
+    "/applications/{application_id}/criteria",
+    response_model=Application,
+    tags=["Applications"],
+    summary="Update application criteria (applying / interview / test)",
+    dependencies=[Depends(require_session)],
+)
+def update_application_criteria(
+    application_id: str,
+    criteria: str = Query(..., description="One of: applying, interview, test"),
+    db: Session = Depends(get_db),
+) -> Application:
+    """Update the criteria tag for an application."""
+    if criteria not in {"applying", "interview", "test"}:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid criteria '{criteria}'. Must be one of: applying, interview, test.",
+        )
+    repo = ATSRepository(db)
+    application = repo.get_application_by_id(application_id)
+    if application is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Application '{application_id}' not found.",
+        )
+    from app.infrastructure.persistence.orm_models import ApplicationORM
+    from datetime import datetime, timezone
+    orm = db.query(ApplicationORM).filter(ApplicationORM.id == application_id).first()
+    if orm is None:
+        raise HTTPException(status_code=404, detail=f"Application '{application_id}' not found.")
+    orm.criteria = criteria
+    orm.updated_at = datetime.now(timezone.utc)
+    db.add(orm)
+    db.commit()
+    db.refresh(orm)
+    updated = repo.get_application_by_id(application_id)
+    return _with_apply_links([updated])[0] if updated else application
+
 
 
 @app.get(

@@ -1,9 +1,10 @@
 """
-Configuration for local account authentication.
+Configuration for account authentication (local + optional Google OAuth).
 
-CareerSync web sign-in is intentionally account-only: email + password stored
-in the application database. No external identity provider is configured or
-contacted during browser login.
+CareerSync web sign-in defaults to local email + password accounts. Google OAuth
+is optional: set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables
+to enable a "Continue with Google" button on /login. When not set, only local
+accounts may sign in.
 """
 
 import os
@@ -36,11 +37,11 @@ def _env_int(name: str, default: int, minimum: int = 1) -> int:
 
 
 class AuthConfig(BaseModel):
-    """Runtime configuration for local accounts and signed session cookies."""
+    """Runtime configuration for account authentication (local + optional Google OAuth)."""
 
     auth_required: bool = Field(
         default_factory=lambda: _env_bool("AUTH_REQUIRED", True),
-        description="Require a valid local-account session on protected API routes.",
+        description="Require a valid session on protected API routes.",
     )
     registration_enabled: bool = Field(
         default_factory=lambda: _env_bool("REGISTRATION_ENABLED", True),
@@ -64,4 +65,17 @@ class AuthConfig(BaseModel):
     cookie_secure: bool = Field(
         default_factory=lambda: _env_bool("COOKIE_SECURE", False),
         description="Set the Secure flag on the session cookie (use behind HTTPS).",
+    )
+    google_client_id: str = Field(
+        default_factory=lambda: _env("GOOGLE_CLIENT_ID", ""),
+        description="Google OAuth 2.0 client ID. When unset, 'Continue with Google' "
+                    "is hidden on /login and local auth is the only option.",
+    )
+    google_client_secret: str = Field(
+        default_factory=lambda: _env("GOOGLE_CLIENT_SECRET", ""),
+        description="Google OAuth 2.0 client secret. Required when GOOGLE_CLIENT_ID is set.",
+    )
+    google_redirect_uri: str = Field(
+        default_factory=lambda: _env("GOOGLE_REDIRECT_URI", "http://localhost:8000/auth/callback"),
+        description="Google OAuth 2.0 redirect URI for the callback endpoint.",
     )

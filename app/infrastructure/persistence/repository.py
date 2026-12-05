@@ -143,6 +143,8 @@ class ATSRepository:
             application_ref_id=application.application_ref_id,
             current_state=application.current_state.value,
             review_status=application.review_status.value,
+            criteria=application.criteria,
+            source=application.source,
             created_at=application.created_at,
             updated_at=application.updated_at,
         )
@@ -401,6 +403,8 @@ def _to_application(r: ApplicationORM) -> Application:
         application_ref_id=r.application_ref_id,
         current_state=ApplicationLifecycleState(r.current_state),
         review_status=ReviewStatus(r.review_status),
+        criteria=r.criteria,
+        source=r.source,
         created_at=r.created_at,
         updated_at=r.updated_at,
     )

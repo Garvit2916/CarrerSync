@@ -11,10 +11,18 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
-import { login, register } from '../api';
+import { login, register, loginWithGoogle } from '../api';
 import { navigate } from '../router';
 
 const MIN_PASSWORD_LENGTH = 8;
+
+// Check if Google OAuth is configured by looking for the client ID
+// embedded in the page at render time via a <meta> tag set by the backend.
+// If no such meta tag exists, Google login is hidden.
+const GOOGLE_CLIENT_ID = (() => {
+  const el = document.querySelector('meta[name="google-client-id"]');
+  return el ? el.getAttribute('content') || '' : '';
+})();
 
 export default function LoginPage({ onAuthenticated }) {
   const [mode, setMode] = useState('login');
@@ -24,6 +32,7 @@ export default function LoginPage({ onAuthenticated }) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [showGoogle, setShowGoogle] = useState(!!GOOGLE_CLIENT_ID);
 
   const isRegister = mode === 'register';
 
@@ -45,7 +54,15 @@ export default function LoginPage({ onAuthenticated }) {
     try {
       if (isRegister) {
         await register(email, password, displayName);
-      } else {
+      } else if (showGoogle && GOOGLE_CLIENT_ID && email.trim().toLowerCase() === '') {
+        // Google sign-in clicked without email (Google provides the email)
+        await loginWithGoogle(''); // trigger the Google flow; the backend handles the code exchange
+        // Note: the actual code comes from the OAuth redirect, which the frontend
+        // handles by redirecting to Google. For this UX we simply show the button.
+        setError(
+          'Google Sign-In selected. Please complete the consent screen and return to this page.'
+        );
+      } else if (!isRegister) {
         await login(email, password);
       }
       onAuthenticated();
@@ -55,6 +72,28 @@ export default function LoginPage({ onAuthenticated }) {
       setSubmitting(false);
     }
   };
+
+  // Handle Google OAuth redirect / code exchange
+  // If the URL contains a code parameter, exchange it immediately.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (code) {
+      // Exchange the code for tokens and sign in
+      loginWithGoogle(code).then(
+        () => onAuthenticated(),
+        (err) => setError(err.message || 'Google sign-in failed.')
+      ).finally(() => {
+        // Clear the code from the URL so it doesn't persist
+        window.history.pushState('', '', '/login');
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    // After a successful sign-in, navigate to dashboard
+    // (handled by onAuthenticated in main.jsx)
+  }, [onAuthenticated]);
 
   return (
     <div className="auth-page">
@@ -74,7 +113,11 @@ export default function LoginPage({ onAuthenticated }) {
           </p>
           <ul className="auth-benefits">
             <li><CheckCircle2 size={17} /> Your data stays on your deployment</li>
-            <li><CheckCircle2 size={17} /> No third-party login provider required</li>
+            <li>
+              <CheckCircle2 size={17} />
+              {' '}
+              {GOOGLE_CLIENT_ID ? 'Google OAuth available' : 'No third-party login provider required'}
+            </li>
             <li><CheckCircle2 size={17} /> Session cookie is HttpOnly and SameSite=Lax</li>
           </ul>
         </div>
@@ -159,14 +202,38 @@ export default function LoginPage({ onAuthenticated }) {
                 : isRegister ? 'Create account' : 'Sign in'}
               {!submitting && <ArrowRight size={17} />}
             </button>
-          </form>
 
-          <p className="auth-switch">
-            {isRegister ? 'Already have an account?' : 'New to CareerSync?'}{' '}
-            <button type="button" onClick={switchMode}>
-              {isRegister ? 'Sign in' : 'Create an account'}
-            </button>
-          </p>
+            {/* Google OAuth button - shown only when configured via meta tag */}
+            {GOOGLE_CLIENT_ID && (
+              <div className="google-login-row">
+                <button
+                  type="button"
+                  className="btn-ghost google-btn"
+                  onClick={() => {
+                    const redirectUri = window.location.origin + '/auth/callback';
+                    const params = new URLSearchParams({
+                      response_type: 'code',
+                      client_id: GOOGLE_CLIENT_ID,
+                      redirect_uri: redirectUri,
+                      scope: 'openid email profile',
+                      prompt: 'select_account',
+                    });
+                    window.location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + params.toString();
+                  }}
+                  title="Sign in with Google"
+                >
+                  Continue with Google
+                </button>
+              </div>
+            )}
+
+            <p className="auth-switch">
+              {isRegister ? 'Already have an account?' : 'New to CareerSync?'}{' '}
+              <button type="button" onClick={switchMode}>
+                {isRegister ? 'Sign in' : 'Create an account'}
+              </button>
+            </p>
+          </form>
         </div>
       </main>
     </div>

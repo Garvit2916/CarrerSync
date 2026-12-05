@@ -1,18 +1,20 @@
 """
-Local account authentication endpoints.
+Local account authentication endpoints with optional Google OAuth.
 
-Sign-in is email + password only. No external identity provider, OAuth
-callback, or provider-issued token is involved in the browser session.
+Sign-in is email + password only by default. When ``GOOGLE_CLIENT_ID`` is
+configured, a "Continue with Google" option appears on /login. No external
+identity provider is involved in the browser session unless the user explicitly
+chooses Google OAuth.
 """
 
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy.orm import Session
 
 from app.auth.account_service import LocalAccountService
 from app.auth.exceptions import AccountAlreadyExistsError, InvalidCredentialsError
@@ -52,20 +54,25 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    """Payload for local account sign-in."""
+    """Payload for account sign-in.
 
-    email: EmailStr
-    password: str = Field(..., min_length=1, max_length=128)
+    Either ``email`` + ``password`` (local) or a Google OAuth ``code`` may be
+    provided. Exactly one of these pairs must be present.
+    """
+
+    email: Optional[EmailStr] = Field(default=None, description="Email for local sign-in")
+    password: Optional[str] = Field(default=None, description="Password for local sign-in")
+    google_code: Optional[str] = Field(default=None, description="OAuth 2.0 authorization code from Google")
 
 
-def _set_session_cookie(response: Response, session_id: str) -> None:
+def _set_session_cookie(response: Response, session_id: str, config: AuthConfig) -> None:
     response.set_cookie(
         key="session_id",
         value=session_id,
         httponly=True,
         samesite="lax",
-        secure=_auth_config.cookie_secure,
-        max_age=_auth_config.session_absolute_timeout_seconds,
+        secure=config.cookie_secure,
+        max_age=config.session_absolute_timeout_seconds,
         path="/",
     )
 
@@ -76,47 +83,50 @@ def _profile(
     user_id: str,
     display_name: str,
     email: Optional[str] = None,
+    provider: str,
 ) -> AccountProfile:
     return AccountProfile(
         is_authenticated=is_authenticated,
         user_id=user_id,
         display_name=display_name,
         email=email,
-        provider="local",
-        auth_required=_auth_config.auth_required,
+        provider=provider,
+        auth_required=True,
     )
 
 
-def _signed_out_profile() -> AccountProfile:
+def _signed_out_profile(provider: str = "local") -> AccountProfile:
     return _profile(
         is_authenticated=False,
         user_id="",
         display_name="Guest",
         email=None,
+        provider=provider,
     )
 
 
 def _resolve_identity(
     request: Request,
-    db: Session,
-    session_manager: SessionManagerImpl,
-    account_service: LocalAccountService,
+    db,
+    session_manager,
+    account_service,
 ) -> AccountProfile:
     """Builds the identity payload for the current session."""
     session = session_manager.get_active_session(request.cookies.get("session_id"))
     if session is None:
-        return _signed_out_profile()
+        return _signed_out_profile(provider="local")
 
     account = account_service.get(db, session.user_id)
     if account is None:
         session_manager.terminate_session(session.session_id)
-        return _signed_out_profile()
+        return _signed_out_profile(provider="local")
 
     return _profile(
         is_authenticated=True,
         user_id=account.email,
         display_name=account.display_name,
         email=account.email,
+        provider=session.provider,
     )
 
 
@@ -151,20 +161,21 @@ def register(
     except InvalidCredentialsError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    session = session_manager.create_session(account.email)
-    _set_session_cookie(response, session.session_id)
+    session = session_manager.create_session(account.email, provider="local")
+    _set_session_cookie(response, session.session_id, _auth_config)
     return _profile(
         is_authenticated=True,
         user_id=account.email,
         display_name=account.display_name,
         email=account.email,
+        provider="local",
     )
 
 
 @router.post(
     "/login",
     response_model=AccountProfile,
-    summary="Sign in with a local account",
+    summary="Sign in with local account or Google OAuth",
 )
 def login(
     payload: LoginRequest,
@@ -173,27 +184,173 @@ def login(
     account_service: LocalAccountService = Depends(get_account_service),
     session_manager: SessionManagerImpl = Depends(get_session_manager),
 ) -> AccountProfile:
-    try:
-        account = account_service.authenticate(
-            db,
-            email=str(payload.email),
-            password=payload.password,
-        )
-    except InvalidCredentialsError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
-        ) from exc
+    # --- Attempt local login first (if credentials provided) ---
+    if payload.email is not None and payload.password is not None:
+        try:
+            account = account_service.authenticate(
+                db,
+                email=str(payload.email),
+                password=payload.password,
+            )
+        except InvalidCredentialsError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=str(exc),
+            ) from exc
 
-    session = session_manager.create_session(account.email)
-    _set_session_cookie(response, session.session_id)
-    logger.info("Local sign-in succeeded for '%s'.", account.email)
-    return _profile(
-        is_authenticated=True,
-        user_id=account.email,
-        display_name=account.display_name,
-        email=account.email,
+        session = session_manager.create_session(account.email, provider="local")
+        _set_session_cookie(response, session.session_id, _auth_config)
+        logger.info("Local sign-in succeeded for '%s'.", account.email)
+        return _profile(
+            is_authenticated=True,
+            user_id=account.email,
+            display_name=account.display_name,
+            email=account.email,
+            provider="local",
+        )
+
+    # --- Attempt Google OAuth login ---
+    if payload.google_code is not None:
+        from app.auth.oauth_service import exchange_code_for_tokens, GoogleOAuthError
+        from app.infrastructure.persistence.orm_models import UserAccountORM, UserPreferenceORM
+        from datetime import datetime, timezone
+
+        try:
+            tokens = exchange_code_for_tokens(
+                code=payload.google_code,
+                client_id=_auth_config.google_client_id,
+                client_secret=_auth_config.google_client_secret,
+                redirect_uri=_auth_config.google_redirect_uri,
+            )
+        except GoogleOAuthError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Google OAuth failed: {exc}",
+            ) from exc
+
+        email = (getattr(tokens, "email", None) or "").strip().lower()
+        if not email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Google OAuth response missing email address.",
+            )
+
+        db2 = next(get_db_session())
+        try:
+            account = db2.query(UserAccountORM).filter(UserAccountORM.email.ilike(email)).first()
+            if account is None:
+                local_part = email.split("@", 1)[0]
+                parts = [t for t in local_part.replace(".", " ").replace("_", " ").replace("-", " ").split() if t]
+                display_name = " ".join(t.capitalize() for t in parts)[:120] or "CareerSync User"
+                account = UserAccountORM(
+                    email=email,
+                    display_name=display_name,
+                    is_active=True,
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
+                )
+                db2.add(account)
+                pref = UserPreferenceORM(user_id=email, display_name=display_name, provider="google")
+                db2.add(pref)
+                db2.commit()
+                logger.info("Created local account bound to Google identity: %s", email)
+            else:
+                pref = db2.get(UserPreferenceORM, account.email)
+                if pref is None:
+                    pref = UserPreferenceORM(user_id=account.email, display_name=account.display_name, provider="google")
+                    db2.add(pref)
+                elif pref.provider != "google":
+                    pref.provider = "google"
+                db2.commit()
+                logger.info("Updated existing account %s to Google-linked", account.email)
+        except Exception as exc:
+            db2.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Database error during Google sign-in: {exc}",
+            ) from exc
+        finally:
+            db2.close()
+
+        session = session_manager.create_session(account.email, provider="google")
+        _set_session_cookie(response, session.session_id, _auth_config)
+        logger.info("Google OAuth sign-in succeeded for '%s'.", account.email)
+        return _profile(
+            is_authenticated=True,
+            user_id=account.email,
+            display_name=account.display_name,
+            email=account.email,
+            provider="google",
+        )
+
+    # No valid credentials provided
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Provide either email+password (local) or google_code (Google OAuth).",
     )
+
+
+@router.get(
+    "/callback",
+    summary="Google OAuth callback receiver",
+)
+def oauth_callback(
+    request: Request,
+    response: Response,
+    session_manager: SessionManagerImpl = Depends(get_session_manager),
+):
+    """Receive Google OAuth callback and redirect to login/dashboard."""
+    from urllib.parse import parse_qs, urlparse
+    from fastapi.responses import RedirectResponse
+    from datetime import datetime, timezone
+    from app.infrastructure.persistence.orm_models import UserAccountORM, UserPreferenceORM
+    from app.auth.oauth_service import exchange_code_for_tokens, GoogleOAuthError
+
+    query = urlparse(str(request.url)).query
+    params = parse_qs(query)
+    code = params.get("code", [None])[0]
+    if not code:
+        return RedirectResponse(url="/", status_code=302)
+    try:
+        tokens = exchange_code_for_tokens(
+            code=code,
+            client_id=_auth_config.google_client_id,
+            client_secret=_auth_config.google_client_secret,
+            redirect_uri=_auth_config.google_redirect_uri,
+        )
+    except GoogleOAuthError:
+        return RedirectResponse(url="/login?oauth_error=1", status_code=302)
+    email = (getattr(tokens, "email", None) or "").strip().lower()
+    if not email:
+        return RedirectResponse(url="/login?oauth_error=missing_email", status_code=302)
+    db = next(get_db_session())
+    try:
+        account = db.query(UserAccountORM).filter(UserAccountORM.email.ilike(email)).first()
+        if account is None:
+            local_part = email.split("@", 1)[0]
+            parts = [t for t in local_part.replace(".", " ").replace("_", " ").replace("-", " ").split() if t]
+            display_name = " ".join(t.capitalize() for t in parts)[:120] or "CareerSync User"
+            account = UserAccountORM(email=email, display_name=display_name, is_active=True, created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
+            db.add(account)
+            db.add(UserPreferenceORM(user_id=email, display_name=display_name, provider="google"))
+            db.commit()
+        else:
+            pref = db.get(UserPreferenceORM, account.email)
+            if pref is None:
+                db.add(UserPreferenceORM(user_id=account.email, display_name=account.display_name, provider="google"))
+            elif pref.provider != "google":
+                pref.provider = "google"
+            db.commit()
+    except Exception:
+        db.rollback()
+        return RedirectResponse(url="/login?oauth_error=db", status_code=302)
+    finally:
+        db.close()
+    session = session_manager.create_session(account.email, provider="google")
+    redirect = RedirectResponse(url="/dashboard", status_code=302)
+    _set_session_cookie(redirect, session.session_id, _auth_config)
+    logger.info("Google OAuth callback sign-in succeeded for '%s'.", account.email)
+    return redirect
 
 
 @router.post("/logout", summary="Terminate the current session")

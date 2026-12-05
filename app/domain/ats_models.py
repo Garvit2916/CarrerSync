@@ -54,6 +54,8 @@ class Application(BaseModel):
     application_ref_id: Optional[str] = None
     current_state: ApplicationLifecycleState = ApplicationLifecycleState.APPLIED
     review_status: ReviewStatus = ReviewStatus.CONFIRMED
+    criteria: str = "applying"  # applying / interview / test
+    source: Optional[str] = None  # gmail / manual / career_fair
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     # Presentation-only enrichment resolved at API read time; not persisted.

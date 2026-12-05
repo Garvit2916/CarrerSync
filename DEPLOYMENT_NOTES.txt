@@ -1,0 +1,19 @@
+=== Current Deployment Configuration ===
+
+1. Server bind address: 127.0.0.1 (localhost only)
+2. CORS origins: localhost origins only - cannot use * with credentials
+3. Cookie secure: false - localhost only, set true for HTTPS
+4. Database: SQLite (careersync.db) - local file, not network-ready
+5. AUTH_REQUIRED: true (default - protects data routes)
+6. Gmail ingestion: optional token file, no browser OAuth
+7. Session storage: in-memory server-side (loses state on restart)
+8. Frontend build: dist/ generated, served by FastAPI
+
+=== For PUBLIC deployment, you would need:
+   - Hosting provider (Heroku, Render, AWS, Azure, etc.)
+   - HTTPS/TLS certificate
+   - PostgreSQL database (SQLite is local-only)
+   - CORS configuration for your domain
+   - COOKIE_SECURE=true behind HTTPS
+   - Possibly re-configure auth for multi-user
+   - Domain name and DNS setup
