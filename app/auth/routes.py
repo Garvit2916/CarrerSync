@@ -211,6 +211,8 @@ def login(
 
     # --- Attempt Google OAuth login ---
     if payload.google_code is not None:
+        if not _auth_config.google_login_enabled:
+            raise HTTPException(status_code=403, detail="Google sign-in is disabled.")
         from app.auth.oauth_service import exchange_code_for_tokens, GoogleOAuthError
         from app.infrastructure.persistence.orm_models import UserAccountORM, UserPreferenceORM
         from datetime import datetime, timezone
@@ -300,6 +302,8 @@ def oauth_callback(
     session_manager: SessionManagerImpl = Depends(get_session_manager),
 ):
     """Receive Google OAuth callback and redirect to login/dashboard."""
+    if not _auth_config.google_login_enabled:
+        raise HTTPException(status_code=403, detail="Google sign-in is disabled.")
     from urllib.parse import parse_qs, urlparse
     from fastapi.responses import RedirectResponse
     from datetime import datetime, timezone

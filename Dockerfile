@@ -1,26 +1,21 @@
-FROM python:3.12-slim
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /build
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
 
-# Set environment variables for Python optimization and safety
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    APP_HOME=/app
+FROM python:3.12-slim-bookworm
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8000
+WORKDIR /app
 
-WORKDIR $APP_HOME
-
-# Install base build dependencies for native packages
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy only requirements and install python packages
-COPY requirements.txt .
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt \
-    && python -m spacy download en_core_web_sm \
-    && apt-get purge -y --auto-remove build-essential \
-    && rm -rf /root/.cache/pip
+    && python -m spacy download en_core_web_sm
 
-# Copy the rest of the application
-COPY . .
+COPY app/ ./app/
+COPY main.py ./
+COPY --from=frontend /build/dist ./frontend/dist
 
-# Default CLI command (Dry-Run mode: no Gmail credentials required in-container)
-CMD ["python", "main.py", "--limit", "5"]
+EXPOSE 8000
+CMD ["sh", "-c", "exec uvicorn app.api.app:app --host 0.0.0.0 --port ${PORT} --workers 1 --no-access-log"]

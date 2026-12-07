@@ -1,0 +1,10 @@
+{$CAREERSYNC_BACKEND_HOST} {
+    @api path /health /api /api/* /applications /applications/* /auth /auth/* /calendar /calendar/* /gmail /gmail/* /opportunities /opportunities/* /reviews /reviews/*
+    handle @api {
+        header Cache-Control "private, no-store"
+        reverse_proxy app:8000
+    }
+    handle {
+        respond 404
+    }
+}

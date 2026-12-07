@@ -137,3 +137,45 @@ def test_illegal_contradictory_transition_routes_to_needs_review(test_db_session
     assert res2["action"] == "NEEDS_REVIEW"
     assert res2["application_id"] == app_id
     assert res2["current_state"] == "REJECTED"  # State was not corrupted!
+
+
+def test_email_without_role_does_not_create_placeholder_application(test_db_session):
+    """
+    A career-ish notification that names a company but no job title must not
+    create an "Unknown" placeholder row that later attracts unrelated mail.
+    """
+    sync_engine = CareerSyncEngine(db_session=test_db_session)
+    repo = ATSRepository(test_db_session)
+
+    email = StructuredEmail(
+        subject="Application received",
+        body="We have received your application. We will be in touch.",
+        sender=EmailAddress(name="Google Careers", email="careers@google.com"),
+        headers=EmailHeaders(message_id="msg-no-role-001"),
+    )
+
+    result = sync_engine.process_email(email)
+
+    assert result["action"] == "ARCHIVE"
+    assert result["status"] == "PROCESSED_NON_CAREER"
+    assert repo.list_active_applications() == []
+    # The message is still recorded for idempotency, not silently re-processed.
+    assert repo.is_message_processed("msg-no-role-001") is True
+
+
+def test_promotional_offer_email_does_not_create_application(test_db_session):
+    """Marketing mail containing the word 'offer' must never become an application."""
+    sync_engine = CareerSyncEngine(db_session=test_db_session)
+    repo = ATSRepository(test_db_session)
+
+    email = StructuredEmail(
+        subject="Limited Time Offer: Save 10% on Resort Escapes",
+        body="Book your getaway today. This promotional offer ends soon.",
+        sender=EmailAddress(name="Resort Deals", email="offers@resortgetaways.com"),
+        headers=EmailHeaders(message_id="msg-promo-offer-001"),
+    )
+
+    result = sync_engine.process_email(email)
+
+    assert result["action"] == "ARCHIVE"
+    assert repo.list_active_applications() == []

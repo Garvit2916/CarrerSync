@@ -172,3 +172,11 @@ class CalendarEventProposalORM(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+class WorkspaceResumeORM(Base):
+    """The current resume for one workspace database."""
+
+    __tablename__ = "workspace_resume"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)

@@ -12,12 +12,14 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.auth.guards import require_session
+from app.api.workspace import get_workspace_db
+from app.auth.guards import require_session, resolve_session
 from app.domain.ats_enums import ApplicationLifecycleState, ReviewStatus
 from app.domain.ats_models import Application
-from app.infrastructure.persistence.database import SessionLocal
+from app.infrastructure.persistence.orm_models import WorkspaceResumeORM
 from app.infrastructure.persistence.repository import ATSRepository
 from app.opportunities.apply_links import ApplyLink, apply_links_for, resolve_apply_link
+from app.opportunities.job_fit import analyze_job_fit, detect_skills
 
 logger = logging.getLogger(__name__)
 
@@ -80,29 +82,15 @@ def _extract_resume_text(content: bytes, filename: str) -> str:
     return _extract_docx_text(content)
 
 
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+def get_db(session=Depends(resolve_session)):
+    yield from get_workspace_db(session)
 
-# In-memory candidate resume store for RAG matching
+# Sample used until the workspace uploads a resume.
 CANDIDATE_RESUME_TEXT = """
 Experienced Software Engineer proficient in Python, FastAPI, React, SQL, PostgreSQL, Docker, AWS, Data Structures, Algorithms, REST APIs, Git, Pytest, Machine Learning, LangChain, Microservices, System Design, CI/CD pipelines, LLMs, and System Architecture.
 Degree: B.Tech Computer Science Engineering.
 Experience: 3 years developing web applications and scalable backend infrastructure.
 """
-
-# Common skills taxonomy for matching
-SKILL_TAXONOMY = {
-    "python", "fastapi", "django", "flask", "react", "javascript", "typescript",
-    "html", "css", "sql", "postgresql", "sqlite", "mongodb", "docker", "kubernetes",
-    "aws", "azure", "gcp", "git", "pytest", "machine learning", "ai", "llm",
-    "langchain", "microservices", "system design", "rest api", "ci/cd", "linux",
-    "java", "c++", "data structures", "algorithms", "redux", "tailwind", "node.js"
-}
-
 
 class ResumeUploadResponse(BaseModel):
     status: str
@@ -120,6 +108,12 @@ class CompatibilityResult(BaseModel):
     matching_skills: List[str]
     missing_skills: List[str]
     summary_analysis: str
+    role_profile: str = ""
+    required_skills: List[str] = []
+    preferred_skills: List[str] = []
+    tailored_summary: str = ""
+    tailored_suggestions: List[str] = []
+    recommended_keywords: List[str] = []
 
 
 class DraftResponseRequest(BaseModel):
@@ -150,9 +144,9 @@ class CreateApplicationRequest(BaseModel):
 @router.post("/resume/upload", response_model=ResumeUploadResponse, summary="Upload candidate resume for RAG matching")
 async def upload_resume(
     file: Optional[UploadFile] = File(None),
-    raw_text: Optional[str] = Form(None)
+    raw_text: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
 ):
-    global CANDIDATE_RESUME_TEXT
     resume_content = ""
 
     if file:
@@ -166,7 +160,7 @@ async def upload_resume(
                 ),
             )
 
-        content_bytes = await file.read()
+        content_bytes = await file.read(MAX_RESUME_BYTES + 1)
         if len(content_bytes) > MAX_RESUME_BYTES:
             raise HTTPException(
                 status_code=413,
@@ -188,11 +182,14 @@ async def upload_resume(
     if not resume_content.strip():
         raise HTTPException(status_code=400, detail="No resume content provided.")
 
-    CANDIDATE_RESUME_TEXT = resume_content
+    if len(resume_content.encode("utf-8")) > MAX_RESUME_BYTES:
+        raise HTTPException(status_code=413, detail="Resume text exceeds the upload limit.")
 
-    # Extract skills
-    content_lower = resume_content.lower()
-    found_skills = [skill for skill in SKILL_TAXONOMY if skill in content_lower]
+    db.merge(WorkspaceResumeORM(id="current", text=resume_content))
+    db.commit()
+
+    # Extract skills with alias-aware word boundaries (not raw substrings).
+    found_skills = detect_skills(resume_content)
 
     logger.info("Uploaded candidate resume (%d chars). Extracted %d skills.", len(resume_content), len(found_skills))
     return ResumeUploadResponse(
@@ -210,51 +207,28 @@ def get_compatibility(application_id: str, db: Session = Depends(get_db)):
     if not app_record:
         raise HTTPException(status_code=404, detail=f"Application {application_id} not found.")
 
-    target_text = f"{app_record.job_title} {app_record.company_name}".lower()
-    resume_lower = CANDIDATE_RESUME_TEXT.lower()
-
-    # Required skills inferred from job title
-    required_skills = set()
-    for skill in SKILL_TAXONOMY:
-        if skill in target_text:
-            required_skills.add(skill)
-
-    # General tech stack requirement default
-    if not required_skills:
-        required_skills = {"python", "react", "sql", "git", "rest api"}
-
-    matching_skills = [s for s in required_skills if s in resume_lower]
-    missing_skills = [s for s in required_skills if s not in resume_lower]
-
-    # Calculate match score
-    if required_skills:
-        base_score = int((len(matching_skills) / len(required_skills)) * 60) + 35
-    else:
-        base_score = 75
-
-    base_score = min(98, max(40, base_score))
-
-    if base_score >= 80:
-        match_cat = "Strong Match"
-    elif base_score >= 60:
-        match_cat = "Moderate Match"
-    else:
-        match_cat = "Potential Skills Gap"
-
-    analysis = (
-        f"Candidate profile matches {len(matching_skills)} out of {len(required_skills)} key requirements for "
-        f"the {app_record.job_title} role at {app_record.company_name}."
+    resume = db.get(WorkspaceResumeORM, "current")
+    fit = analyze_job_fit(
+        resume_text=resume.text if resume else CANDIDATE_RESUME_TEXT,
+        job_title=app_record.job_title,
+        company_name=app_record.company_name,
     )
 
     return CompatibilityResult(
         application_id=application_id,
         company_name=app_record.company_name,
         job_title=app_record.job_title,
-        match_score=base_score,
-        match_category=match_cat,
-        matching_skills=sorted(matching_skills),
-        missing_skills=sorted(missing_skills),
-        summary_analysis=analysis
+        match_score=fit["match_score"],
+        match_category=fit["match_category"],
+        matching_skills=fit["matching_skills"],
+        missing_skills=fit["missing_skills"],
+        summary_analysis=fit["summary_analysis"],
+        role_profile=fit["role_profile"],
+        required_skills=fit["required_skills"],
+        preferred_skills=fit["preferred_skills"],
+        tailored_summary=fit["tailored_summary"],
+        tailored_suggestions=fit["tailored_suggestions"],
+        recommended_keywords=fit["recommended_keywords"],
     )
 
 

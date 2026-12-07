@@ -58,6 +58,17 @@ def _subject_has_any(subject: str, keywords) -> bool:
     return False
 
 
+# Values that carry no identifying signal. An email that yields only these is
+# not a usable application: creating a row for it pollutes the pipeline with
+# "Unknown Company"/"Unknown" placeholders.
+_PLACEHOLDER_VALUES = {"", "unknown", "unknown company", "n/a", "none", "null"}
+
+
+def _has_meaningful_value(value: Optional[str]) -> bool:
+    """True when ``value`` identifies a real company or role."""
+    return bool(value) and value.strip().lower() not in _PLACEHOLDER_VALUES
+
+
 def map_category_to_lifecycle_state(
     category: CategoryType, folder: FolderType, subject: str = ""
 ) -> ApplicationLifecycleState:
@@ -254,6 +265,25 @@ class CareerSyncEngine:
 
         # Branch A: No matching application found -> Create new Application or Opportunity.
         if not matched_app:
+            # Never invent an application from an email that names neither a real
+            # company nor a job title. Marketing mail ("Limited Time Offer") and
+            # generic notifications otherwise become "Unknown Company"/"Unknown"
+            # rows that then attract every later unmatched email.
+            if not _has_meaningful_value(evidence.company_name) or not _has_meaningful_value(
+                evidence.job_title
+            ):
+                with self.repo.transaction():
+                    self.repo.mark_message_processed(message_id, status="ARCHIVED_NON_CAREER")
+                return {
+                    "message_id": message_id,
+                    "status": "PROCESSED_NON_CAREER",
+                    "action": "ARCHIVE",
+                    "reason": (
+                        "Email did not identify both a company and a job title; "
+                        "no placeholder application was created."
+                    ),
+                }
+
             if proposed_state == ApplicationLifecycleState.DISCOVERED:
                 opp = Opportunity(
                     company_name=evidence.company_name or "Unknown",

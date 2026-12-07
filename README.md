@@ -85,7 +85,7 @@ CareerSync ingests career-related emails (job postings, assessment links, interv
 * **Python**: `3.12+`
 * **Package Manager**: `pip`
 * **Local LLM Service**: Ollama installed and running with model `llama3.1:8b` (or `llama3.2`)
-* **Optional Gmail token file** (CLI ingestion only): a pre-issued token JSON at `credentials/token.json` (or `GMAIL_TOKEN_FILE`). The web dashboard does not require Google credentials.
+* **Optional Gmail access**: the dashboard connects via server-side Google OAuth (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`) and stores per-account tokens in `credentials/gmail_tokens/`; the CLI can still use a pre-issued token JSON at `credentials/token.json` (or `GMAIL_TOKEN_FILE`). Neither is required for local accounts or the demo sync.
 
 ---
 
@@ -118,7 +118,7 @@ cp .env.example .env
 ```bash
 pytest
 ```
-*(Currently 133 passed, 0 failed)*
+*(Currently 147 passed, 0 failed)*
 
 ### 4. Run Application (Dry-Run Mode)
 ```bash
@@ -147,7 +147,32 @@ npm run dev        # http://localhost:5173, proxies API calls to :8000
 npm run build      # writes frontend/dist, served by FastAPI
 ```
 
-### 7. Run the D9 Reliability Evaluation
+Each signed-in account has private dashboard records and a private resume.
+To make existing CLI records available to their owner, see
+[dashboard data configuration](docs/SETUP.md#dashboard-data-and-existing-cli-records).
+
+### 7. Connect Gmail (optional, in the dashboard)
+
+The dashboard has a **Gmail Email Sync** tab. Live sync needs a Google Cloud
+OAuth 2.0 web client with the Gmail API enabled:
+
+1. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` (see `.env.example`).
+2. Register `http://<host>:8000/gmail/callback` as an authorized redirect URI.
+   Override the derived callback with `GMAIL_REDIRECT_URI` if you browse a
+   different host (`localhost` vs `127.0.0.1`).
+3. Restart the API, open the dashboard, and choose **Gmail Email Sync → Connect
+   Gmail**. Tokens are stored per account under the git-ignored
+   `credentials/gmail_tokens/` directory.
+
+**Sync important email** fetches recent application/assessment/interview/offer
+mail (read-only) and runs each message through the same
+Presidio redaction → policy → entity match → ATS state machine pipeline used by
+the CLI. **Run demo sync** exercises that pipeline with curated emails and seeds
+a diverse 10-application pipeline, so the workflow can be reviewed without any
+Google credentials. Both modes are idempotent: re-running skips already
+processed messages.
+
+### 8. Run the D9 Reliability Evaluation
 ```bash
 python scripts/generate_golden_dataset.py   # regenerate the 150-email benchmark set
 python scripts/run_d9_evaluation.py         # evaluate + write docs/D9_EVALUATION_REPORT.md
@@ -157,11 +182,14 @@ python scripts/run_d9_evaluation.py         # evaluate + write docs/D9_EVALUATIO
 
 ## 6. Docker Usage
 
-Build and run using Docker:
+Build and serve the dashboard locally:
+
 ```bash
 docker build -t careersync:latest .
-docker run --rm -v ./credentials:/app/credentials careersync:latest python main.py --limit 5
+docker run --rm -p 127.0.0.1:8000:8000 careersync:latest
 ```
+
+See the [deployment guide](DEPLOYMENT_GUIDE.md) for persistent storage and Google OAuth setup.
 
 ---
 

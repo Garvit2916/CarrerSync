@@ -132,6 +132,60 @@ export async function logout() {
   return response.json();
 }
 
+/** Returns the Gmail connection status for the signed-in account. */
+export async function fetchGmailStatus() {
+  const response = await fetch(apiUrl('/gmail/status'), { credentials: 'include' });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response, 'Gmail status request failed'));
+  }
+  return response.json();
+}
+
+/** Returns the Google consent URL plus the CSRF state for the Gmail connect flow. */
+export async function fetchGmailAuthorizeUrl() {
+  const response = await fetch(apiUrl('/gmail/authorize'), { credentials: 'include' });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response, 'Gmail authorization failed'));
+  }
+  return response.json();
+}
+
+/** Fetches career mail from Gmail and derives application states. */
+export async function syncGmail(maxResults = 25) {
+  const response = await fetch(
+    apiUrl(`/gmail/sync?max_results=${encodeURIComponent(maxResults)}`),
+    { method: 'POST', credentials: 'include' }
+  );
+  if (!response.ok) {
+    throw new Error(await errorMessage(response, 'Gmail sync failed'));
+  }
+  return response.json();
+}
+
+/** Runs the curated demo mail through the same sync engine (no mailbox needed). */
+export async function syncGmailDemo() {
+  const response = await fetch(apiUrl('/gmail/demo-sync'), {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response, 'Demo sync failed'));
+  }
+  return response.json();
+}
+
+/** Deletes the stored Gmail token for the signed-in account. */
+export async function disconnectGmail() {
+  const response = await fetch(apiUrl('/gmail/disconnect'), {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response, 'Gmail disconnect failed'));
+  }
+  return response.json();
+}
+
 /** Resolves the official career-page apply link for a company. */
 export async function fetchApplyLink(companyName) {
   const response = await fetch(

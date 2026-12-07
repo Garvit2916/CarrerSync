@@ -179,6 +179,73 @@ export default function ResumeRAGModal({ app, onClose }) {
           </div>
         )}
 
+        {/* Tailoring guidance from the role-aware job-fit engine */}
+        {compatibility &&
+          ((compatibility.tailored_suggestions && compatibility.tailored_suggestions.length > 0) ||
+            compatibility.tailored_summary) && (
+            <div
+              style={{
+                background: '#F8FAFC',
+                borderRadius: '12px',
+                padding: '1rem',
+                border: '1px solid #E2E8F0',
+              }}
+            >
+              <div
+                style={{
+                  fontWeight: 700,
+                  fontSize: '0.88rem',
+                  color: '#334155',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: '0.6rem',
+                }}
+              >
+                <span>Tailored Resume Guidance</span>
+                {compatibility.role_profile && (
+                  <span
+                    style={{
+                      background: '#E0E7FF',
+                      color: '#3730A3',
+                      padding: '0.2rem 0.55rem',
+                      borderRadius: '6px',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {compatibility.role_profile.replaceAll('_', ' ')} profile
+                  </span>
+                )}
+              </div>
+
+              {compatibility.tailored_summary && (
+                <p style={{ fontSize: '0.84rem', color: '#475569', marginBottom: '0.6rem' }}>
+                  <strong>Suggested summary:</strong> {compatibility.tailored_summary}
+                </p>
+              )}
+
+              {Array.isArray(compatibility.tailored_suggestions) &&
+                compatibility.tailored_suggestions.length > 0 && (
+                  <ul
+                    style={{
+                      margin: 0,
+                      paddingLeft: '1.1rem',
+                      fontSize: '0.83rem',
+                      color: '#475569',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    {compatibility.tailored_suggestions.map((tip) => (
+                      <li key={tip}>{tip}</li>
+                    ))}
+                  </ul>
+                )}
+            </div>
+          )}
+
         {/* Update Resume Section */}
         <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '1rem' }}>
           <h4 style={{ fontSize: '0.92rem', fontWeight: 700, marginBottom: '0.5rem' }}>

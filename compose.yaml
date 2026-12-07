@@ -1,0 +1,39 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      AUTH_REQUIRED: "true"
+      COOKIE_SECURE: "true"
+      GOOGLE_LOGIN_ENABLED: "false"
+      CALENDAR_PROVIDER: google
+      PORT: "8000"
+      DATABASE_URL: sqlite:////var/data/careersync.db
+      CAREERSYNC_WORKSPACE_DIR: /var/data/workspaces
+      GMAIL_TOKEN_DIR: /var/data/google-tokens
+      GMAIL_REDIRECT_URI: ${GMAIL_REDIRECT_URI:?Set the Vercel HTTPS Gmail callback}
+    volumes:
+      - careersync-data:/var/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      CAREERSYNC_BACKEND_HOST: ${CAREERSYNC_BACKEND_HOST:?Set the public backend DNS hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  careersync-data:
+  caddy-data:
+  caddy-config:

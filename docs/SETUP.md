@@ -84,12 +84,12 @@ CareerSync requires a running Ollama server for AI entity extraction (D3):
 
 ---
 
-## 4. Local Account & Optional Gmail Token Setup
+## 4. Local Account & Optional Google OAuth Setup
 
 ### 4.1 Web sign-in (required for the dashboard)
 
 The dashboard uses local email + password accounts. No Google Cloud project or OAuth client
-is needed.
+is needed to sign in, track applications, or use the demo Gmail sync.
 
 1. Start the API (see 5.5) and open `http://127.0.0.1:8000/login`.
 2. Choose **Create account**, enter an email, a password of at least `PASSWORD_MIN_LENGTH`
@@ -99,10 +99,59 @@ is needed.
 Registration can be locked after provisioning by setting `REGISTRATION_ENABLED=false`.
 `AUTH_REQUIRED` defaults to `true`; set it to `false` only for a deliberate no-sign-in demo.
 
-### 4.2 Optional Gmail ingestion (CLI)
+### Dashboard data and existing CLI records
 
-Live email ingestion consumes an **already-issued** token file; CareerSync does not open a
-browser consent screen.
+Each signed-in account has a workspace under `credentials/workspaces/` by default.
+The workspace contains applications, leads, reviews, calendar proposals, and the
+current resume. `CAREERSYNC_WORKSPACE_DIR` changes where those databases are stored.
+
+An existing CLI or older dashboard database stays at `DATABASE_URL` (or
+`careersync.db` by default). If it contains data belonging to a single account,
+register that account first and set `CAREERSYNC_WORKSPACE_OWNER` to its login email
+before starting the API. This makes the existing data available to that account
+and keeps CLI updates visible in its dashboard. Leave the setting unset for
+databases with data from multiple users.
+
+### 4.2 Connect Gmail in the dashboard (live sync)
+
+The **Gmail Email Sync** tab can fetch career mail directly from a mailbox using
+server-side OAuth 2.0. You need a Google Cloud OAuth client; nothing is sent to
+third parties and tokens stay on this server.
+
+1. Open the [Google Cloud Console](https://console.cloud.google.com/) and create
+   (or select) a project.
+2. **APIs & Services → Library → Gmail API → Enable.**
+3. **APIs & Services → OAuth consent screen**: choose *External* (or *Internal*
+   for a Workspace org), fill in the app name/support email, and add your Google
+   account under **Test users** while the app is in testing mode.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID →
+   Web application.** Under **Authorized redirect URIs** add exactly:
+   - `http://localhost:8000/gmail/callback`
+   - `http://127.0.0.1:8000/gmail/callback` (only if you browse via `127.0.0.1`)
+
+   The scheme, host, port, and path must match the URL you actually browse; a
+   mismatch produces Google's `redirect_uri_mismatch` error.
+5. Copy the client ID and secret into `.env` (create it from `.env.example`):
+   ```env
+   GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=your-client-secret
+   # Optional: only if the Gmail callback differs from the login callback
+   # GMAIL_REDIRECT_URI=http://localhost:8000/gmail/callback
+   ```
+6. Restart the API so the new environment is loaded, then open the dashboard →
+   **Gmail Email Sync → Connect Gmail**, approve the read-only Gmail consent,
+   and choose **Sync important email**.
+
+Tokens are written per account under the git-ignored
+`credentials/gmail_tokens/` directory and refreshed automatically. The sync only
+requests `https://www.googleapis.com/auth/gmail.readonly` (plus `openid email`
+to identify the mailbox). **Run demo sync** remains available without any Google
+credentials.
+
+### 4.3 Optional Gmail ingestion (CLI)
+
+The command-line ingestion path can consume an **already-issued** token file
+instead of using the dashboard flow.
 
 1. Issue a Gmail token with the `gmail.modify` scope using your preferred Google tooling.
 2. Save it as `credentials/token.json`, or point `GMAIL_TOKEN_FILE` at another path.
@@ -118,13 +167,13 @@ Without a token file, ingestion is skipped and every dashboard feature remains u
 ```bash
 pytest
 ```
-*(Runs 133 test cases across unit, state machine, matcher, API, persistence, feature-layer, auth/apply-link, and integration tests)*
+*(Runs tests across unit, state machine, matcher, API, persistence, feature-layer, auth/apply-link, Gmail, job-fit, and integration tests)*
 
 ### 5.2 Single Execution Cycle (Dry-Run Mode)
 ```bash
 python main.py --limit 5
 ```
-Processes up to 5 emails in simulated dry-run mode without mutating Gmail inbox state.
+Processes up to 5 emails without mutating Gmail inbox state. When the token file is absent, a single dry run processes synthetic career emails against an in-memory database. Live and daemon modes require a provisioned token file.
 
 ### 5.3 Single Execution Cycle (Live Gmail Mode)
 ```bash

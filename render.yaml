@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: careersync
+    runtime: docker
+    plan: 1c-2g
+    numInstances: 1
+    healthCheckPath: /health
+    disk:
+      name: careersync-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: AUTH_REQUIRED
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: GOOGLE_LOGIN_ENABLED
+        value: "false"
+      - key: REGISTRATION_ENABLED
+        value: "false"
+      - key: DATABASE_URL
+        value: sqlite:////var/data/careersync.db
+      - key: CAREERSYNC_WORKSPACE_DIR
+        value: /var/data/workspaces
+      - key: GMAIL_TOKEN_DIR
+        value: /var/data/google-tokens
+      - key: CALENDAR_PROVIDER
+        value: google
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REDIRECT_URI
+        sync: false

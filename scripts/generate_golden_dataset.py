@@ -263,7 +263,7 @@ def _bucket_ambiguous(start_idx: int):
                     "Hi there, are you available for a short call tomorrow? Please "
                     "share your availability and we will set up the discussion."
                 ),
-                _career_gt("INTERVIEW_INVITE", "Startup", None, "INTERVIEW"),
+                _career_gt("INTERVIEW_INVITE", "Startup", None, None),
             )
         )
         idx += 1

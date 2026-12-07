@@ -225,6 +225,33 @@ def main():
     )
 
     args = parser.parse_args()
+    if args.limit < 1:
+        parser.error("--limit must be at least 1")
+
+    if not args.live and not args.daemon and not os.path.isfile(GmailConfig().token_file):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        from app.demo.seed_data import demo_structured_emails
+        from app.infrastructure.persistence.database import Base
+        from app.integration.gmail_sync import process_structured_emails
+
+        logger.info("No Gmail token found. Running the offline ATS demo.")
+        engine = create_engine("sqlite://")
+        try:
+            Base.metadata.create_all(engine)
+            with Session(engine, autoflush=False) as db:
+                result = process_structured_emails(db, demo_structured_emails()[:args.limit])
+        finally:
+            engine.dispose()
+        print(
+            f"Processed {result['emails_scanned']} demo emails. "
+            f"Created {result['created_applications']} applications, "
+            f"updated {result['updated_applications']}, errors {result['errors']}."
+        )
+        if result["errors"]:
+            raise SystemExit(1)
+        return
 
     logger.info("Building application...")
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -32,7 +32,6 @@ export default function LoginPage({ onAuthenticated }) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [showGoogle, setShowGoogle] = useState(!!GOOGLE_CLIENT_ID);
 
   const isRegister = mode === 'register';
 
@@ -54,15 +53,7 @@ export default function LoginPage({ onAuthenticated }) {
     try {
       if (isRegister) {
         await register(email, password, displayName);
-      } else if (showGoogle && GOOGLE_CLIENT_ID && email.trim().toLowerCase() === '') {
-        // Google sign-in clicked without email (Google provides the email)
-        await loginWithGoogle(''); // trigger the Google flow; the backend handles the code exchange
-        // Note: the actual code comes from the OAuth redirect, which the frontend
-        // handles by redirecting to Google. For this UX we simply show the button.
-        setError(
-          'Google Sign-In selected. Please complete the consent screen and return to this page.'
-        );
-      } else if (!isRegister) {
+      } else {
         await login(email, password);
       }
       onAuthenticated();
@@ -79,20 +70,14 @@ export default function LoginPage({ onAuthenticated }) {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
     if (code) {
-      // Exchange the code for tokens and sign in
+      params.delete('code');
+      const query = params.toString();
+      window.history.replaceState({}, '', `/login${query ? `?${query}` : ''}`);
       loginWithGoogle(code).then(
-        () => onAuthenticated(),
+        onAuthenticated,
         (err) => setError(err.message || 'Google sign-in failed.')
-      ).finally(() => {
-        // Clear the code from the URL so it doesn't persist
-        window.history.pushState('', '', '/login');
-      });
+      );
     }
-  }, []);
-
-  useEffect(() => {
-    // After a successful sign-in, navigate to dashboard
-    // (handled by onAuthenticated in main.jsx)
   }, [onAuthenticated]);
 
   return (

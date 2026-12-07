@@ -1,11 +1,4 @@
-"""
-Configuration for account authentication (local + optional Google OAuth).
-
-CareerSync web sign-in defaults to local email + password accounts. Google OAuth
-is optional: set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables
-to enable a "Continue with Google" button on /login. When not set, only local
-accounts may sign in.
-"""
+"""Configuration for local authentication and optional Google integrations."""
 
 import os
 
@@ -66,10 +59,13 @@ class AuthConfig(BaseModel):
         default_factory=lambda: _env_bool("COOKIE_SECURE", False),
         description="Set the Secure flag on the session cookie (use behind HTTPS).",
     )
+    google_login_enabled: bool = Field(
+        default_factory=lambda: _env_bool("GOOGLE_LOGIN_ENABLED", False),
+        description="Enable legacy Google sign-in separately from Google integrations.",
+    )
     google_client_id: str = Field(
         default_factory=lambda: _env("GOOGLE_CLIENT_ID", ""),
-        description="Google OAuth 2.0 client ID. When unset, 'Continue with Google' "
-                    "is hidden on /login and local auth is the only option.",
+        description="Google OAuth 2.0 client ID for authorized integrations.",
     )
     google_client_secret: str = Field(
         default_factory=lambda: _env("GOOGLE_CLIENT_SECRET", ""),

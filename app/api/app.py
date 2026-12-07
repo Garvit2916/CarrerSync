@@ -36,6 +36,7 @@ except Exception:  # pragma: no cover - dotenv absent
 
 from app.api.auth_router import router as auth_router
 from app.api.features_router import router as features_router
+from app.api.gmail_router import get_calendar_token_store, router as gmail_router
 from app.calendar.interfaces import CalendarProvider
 from app.calendar.models import (
     CalendarEventProposal,
@@ -50,8 +51,9 @@ from app.calendar.service import CalendarService
 from app.domain.ats_enums import ApplicationLifecycleState
 from app.domain.ats_models import Application, Opportunity, StateTransitionRecord
 from app.infrastructure.persistence.calendar_repository import CalendarRepository
-from app.auth.guards import require_session
-from app.infrastructure.persistence.database import SessionLocal, init_db
+from app.api.workspace import get_workspace_db
+from app.auth.guards import require_session, resolve_session
+from app.infrastructure.persistence.database import init_db
 from app.infrastructure.persistence.repository import ATSRepository
 from app.opportunities.apply_links import resolve_apply_link
 
@@ -97,6 +99,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(features_router)
+app.include_router(gmail_router)
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 FRONTEND_DIST = os.path.abspath(
@@ -117,11 +120,17 @@ if os.path.isdir(STATIC_DIR):
 
 
 def _dashboard_response() -> FileResponse:
-    """Prefers the React/Vite production build, falling back to the static UI."""
+    """Prefers the React/Vite production build, falling back to the static UI.
+
+    The HTML entry point must never be cached by the browser: it references
+    hashed asset filenames, so a stale copy would point at a bundle that no
+    longer exists and render a blank page after a rebuild.
+    """
+    no_store = {"Cache-Control": "no-store, must-revalidate"}
     react_index = os.path.join(FRONTEND_DIST, "index.html")
     if os.path.exists(react_index):
-        return FileResponse(react_index)
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+        return FileResponse(react_index, headers=no_store)
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers=no_store)
 
 
 @app.get("/", include_in_schema=False)
@@ -130,6 +139,7 @@ def index() -> FileResponse:
     return _dashboard_response()
 
 
+@app.get("/app", include_in_schema=False)
 @app.get("/dashboard", include_in_schema=False)
 def dashboard() -> FileResponse:
     """Serves the CareerSync dashboard (React build when built, else static UI)."""
@@ -142,13 +152,8 @@ def login_page() -> FileResponse:
     return _dashboard_response()
 
 
-def get_db() -> Session:
-    """FastAPI dependency yielding a scoped SQLAlchemy session."""
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+def get_db(session=Depends(resolve_session)):
+    yield from get_workspace_db(session)
 
 
 class ResolveReviewRequest(BaseModel):
@@ -384,20 +389,43 @@ def list_opportunities(db: Session = Depends(get_db)) -> List[Opportunity]:
 _calendar_provider: Optional[CalendarProvider] = None
 
 
-def _build_calendar_provider() -> CalendarProvider:
+def _build_calendar_provider(session=None) -> CalendarProvider:
     """Selects the calendar provider from ``CALENDAR_PROVIDER`` (memory by default)."""
     provider_name = os.getenv("CALENDAR_PROVIDER", "memory").strip().lower()
     if provider_name == "google":
-        return GoogleCalendarProvider()
+        from google.oauth2.credentials import Credentials
+
+        def load_credentials():
+            from app.calendar.models import CalendarProviderError
+            from app.integration.gmail_token_store import GmailAuthError
+
+            try:
+                account = get_calendar_token_store().load_credentials(session.user_id) if session else None
+            except GmailAuthError as exc:
+                raise CalendarProviderError(str(exc)) from exc
+            if account is None:
+                raise CalendarProviderError("Connect Google Calendar before approving an event.")
+            return Credentials(token=account.tokens.access_token)
+
+        return GoogleCalendarProvider(load_credentials=load_credentials)
     return InMemoryCalendarProvider()
 
 
-def get_calendar_provider() -> CalendarProvider:
+def get_calendar_provider(session=Depends(resolve_session)) -> CalendarProvider:
     """Process-wide calendar provider singleton (overridable in tests)."""
+    if os.getenv("CALENDAR_PROVIDER", "memory").strip().lower() == "google":
+        return _build_calendar_provider(session)
     global _calendar_provider
     if _calendar_provider is None:
         _calendar_provider = _build_calendar_provider()
     return _calendar_provider
+
+
+@app.get("/calendar/connection", dependencies=[Depends(require_session)])
+def calendar_connection(session=Depends(resolve_session)) -> dict:
+    enabled = os.getenv("CALENDAR_PROVIDER", "memory").strip().lower() == "google"
+    connected = bool(enabled and session and get_calendar_token_store().status(session.user_id)["connected"])
+    return {"enabled": enabled, "connected": connected}
 
 
 def get_calendar_service(

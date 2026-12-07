@@ -10,7 +10,8 @@ triggered implicitly:
 """
 
 import logging
-from typing import Any, Optional
+from datetime import datetime, timezone
+from typing import Any, Callable, Optional
 
 from app.calendar.interfaces import CalendarProvider
 from app.calendar.models import CalendarEventProposal, CalendarProviderError
@@ -18,14 +19,28 @@ from app.calendar.models import CalendarEventProposal, CalendarProviderError
 logger = logging.getLogger(__name__)
 
 
+def _calendar_datetime(value: datetime) -> str:
+    # SQLite reloads UTC proposal timestamps without timezone information.
+    if value.utcoffset() is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
 class GoogleCalendarProvider(CalendarProvider):
     """Google Calendar v3 provider backed by injected OAuth credentials."""
 
     provider_name = "google"
 
-    def __init__(self, credentials: Optional[Any] = None, calendar_id: str = "primary") -> None:
+    def __init__(
+        self,
+        credentials: Optional[Any] = None,
+        calendar_id: str = "primary",
+        *,
+        load_credentials: Optional[Callable[[], Any]] = None,
+    ) -> None:
         self._credentials = credentials
         self.calendar_id = calendar_id
+        self._load_credentials = load_credentials
 
     def _build_service(self):
         try:
@@ -35,7 +50,8 @@ class GoogleCalendarProvider(CalendarProvider):
                 "google-api-python-client is not installed."
             ) from exc
 
-        if self._credentials is None:
+        credentials = self._load_credentials() if self._load_credentials else self._credentials
+        if credentials is None:
             raise CalendarProviderError(
                 "Google Calendar credentials are not configured. "
                 "Provide injected Google credentials before approving calendar events."
@@ -44,19 +60,19 @@ class GoogleCalendarProvider(CalendarProvider):
         return build(
             "calendar",
             "v3",
-            credentials=self._credentials,
+            credentials=credentials,
             cache_discovery=False,
         )
 
     def create_event(self, proposal: CalendarEventProposal) -> str:
-        service = self._build_service()
         body = {
             "summary": proposal.title,
             "description": proposal.description,
-            "start": {"dateTime": proposal.start_at.isoformat()},
-            "end": {"dateTime": proposal.end_at.isoformat()},
+            "start": {"dateTime": _calendar_datetime(proposal.start_at)},
+            "end": {"dateTime": _calendar_datetime(proposal.end_at)},
         }
         try:
+            service = self._build_service()
             created = (
                 service.events()
                 .insert(calendarId=self.calendar_id, body=body)

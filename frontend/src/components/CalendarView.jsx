@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import API_BASE from '../api';
 import { Calendar, CheckCircle2, XCircle, Clock } from 'lucide-react';
 
 /**
@@ -9,6 +10,23 @@ import { Calendar, CheckCircle2, XCircle, Clock } from 'lucide-react';
  * human clicks "Approve & Add".
  */
 export default function CalendarView({ proposals, loading, error, onDecide, onRefresh }) {
+  const [connection, setConnection] = useState(null);
+  const [outcome] = useState(() => new URLSearchParams(window.location.search).get('calendar'));
+  useEffect(() => {
+    fetch(`${API_BASE}/calendar/connection`)
+      .then((response) => response.ok ? response.json() : null)
+      .then(setConnection)
+      .catch(() => {});
+  }, []);
+  const connect = connection?.enabled && (
+    <div className="empty-panel">
+      {connection.connected ? <p>Google Calendar connected.</p> : null}
+      {outcome && outcome !== 'connected' ? <p>Calendar authorization did not complete. Try connecting again.</p> : null}
+      <a className="btn-orange-action" href={`${API_BASE}/gmail/calendar/authorize`}>
+        {connection.connected ? 'Reconnect Google Calendar' : 'Connect Google Calendar'}
+      </a>
+    </div>
+  );
   if (loading) {
     return <div className="empty-panel">Loading calendar proposals...</div>;
   }
@@ -19,6 +37,8 @@ export default function CalendarView({ proposals, loading, error, onDecide, onRe
 
   if (!proposals.length) {
     return (
+      <>
+      {connect}
       <div className="empty-panel">
         <Calendar size={32} />
         <div style={{ fontWeight: 800, marginTop: '0.75rem' }}>No calendar proposals</div>
@@ -26,10 +46,13 @@ export default function CalendarView({ proposals, loading, error, onDecide, onRe
           Open an application and choose &quot;Propose calendar event&quot; to stage one.
         </p>
       </div>
+      </>
     );
   }
 
   return (
+    <>
+    {connect}
     <div className="table-card-wrapper animate-fade-in">
       <table className="custom-table">
         <thead>
@@ -99,5 +122,6 @@ export default function CalendarView({ proposals, loading, error, onDecide, onRe
         <button className="link-btn" onClick={onRefresh}>Refresh</button>
       </p>
     </div>
+    </>
   );
 }

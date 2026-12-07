@@ -13,11 +13,16 @@ import AIEmailModal from './components/AIEmailModal';
 import CreateAppModal from './components/CreateAppModal';
 import ReviewQueueModal from './components/ReviewQueueModal';
 import ProfileView from './components/ProfileView';
+import GmailSyncView from './components/GmailSyncView';
 import AccountPanel from './components/AccountPanel';
 import API_BASE, { fetchAccount } from './api';
 
 export default function App({ onSignedOut }) {
-  const [activeTab, setActiveTab] = useState('applications');
+  const [activeTab, setActiveTab] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('gmail')) return 'gmail';
+    return params.has('calendar') ? 'calendar' : 'applications';
+  });
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [viewMode, setViewMode] = useState('table');
   const [searchQuery, setSearchQuery] = useState('');
@@ -310,6 +315,10 @@ const [showAccountPanel, setShowAccountPanel] = useState(false);
 
         {activeTab === 'resume' && (
           <ResumeManager resumeInfo={resumeInfo} onUploaded={setResumeInfo} />
+        )}
+
+        {activeTab === 'gmail' && (
+          <GmailSyncView onSynced={refreshAll} onNotify={flash} />
         )}
 
         {activeTab === 'profile' && (

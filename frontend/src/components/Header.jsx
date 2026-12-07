@@ -26,13 +26,15 @@ export default function Header({
             ? 'Calendar Approval Queue'
             : activeTab === 'resume'
               ? 'Resume RAG Matcher'
-              : activeTab === 'opportunities'
-                ? 'Discovered Opportunities'
-                : activeTab === 'profile'
-                  ? 'Candidate Profile'
-                  : activeTab === 'ai-draft'
-                    ? 'AI Response Generator'
-                    : 'Career Tracking Dashboard'}
+              : activeTab === 'gmail'
+                ? 'Gmail Email Sync'
+                : activeTab === 'opportunities'
+                  ? 'Discovered Opportunities'
+                  : activeTab === 'profile'
+                    ? 'Candidate Profile'
+                    : activeTab === 'ai-draft'
+                      ? 'AI Response Generator'
+                      : 'Career Tracking Dashboard'}
         </h1>
         <p>Automated Intake, Presidio PII Protection &amp; Local AI Job Intelligence</p>
       </div>

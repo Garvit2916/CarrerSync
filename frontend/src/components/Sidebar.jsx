@@ -9,7 +9,8 @@ import {
   Plus,
   ChevronRight,
   User,
-  Compass
+  Compass,
+  Mail
 } from 'lucide-react';
 
 export default function Sidebar({ activeTab, setActiveTab, onOpenCreateModal, onOpenReviewModal, reviewsCount }) {
@@ -83,6 +84,15 @@ export default function Sidebar({ activeTab, setActiveTab, onOpenCreateModal, on
         >
           <FileText size={18} />
           <span>Resume RAG Matcher</span>
+        </div>
+
+        {/* Gmail Email Sync */}
+        <div
+          className={`nav-item ${activeTab === 'gmail' ? 'active' : ''}`}
+          onClick={() => setActiveTab('gmail')}
+        >
+          <Mail size={18} />
+          <span>Gmail Email Sync</span>
         </div>
 
         {/* Human Review Queue */}

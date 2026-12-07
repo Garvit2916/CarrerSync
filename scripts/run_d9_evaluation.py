@@ -231,7 +231,9 @@ def run_evaluation(dataset: dict | None = None) -> dict:
         try:
             engine = CareerSyncEngine(db_session=session, policy_engine=policy_engine, redactor=redactor)
             result = engine.process_email(redacted_by_id[sample["id"]])
-            if gt["target_state"] == "DISCOVERED":
+            if gt["target_state"] is None:
+                ok = result.get("action") == "ARCHIVE"
+            elif gt["target_state"] == "DISCOVERED":
                 ok = result.get("action") == "CREATED_OPPORTUNITY"
             else:
                 ok = result.get("current_state") == gt["target_state"]

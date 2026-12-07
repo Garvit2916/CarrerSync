@@ -11,6 +11,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/auth': API_TARGET,
+      '/gmail': API_TARGET,
       '/api': API_TARGET,
       '/applications': API_TARGET,
       '/reviews': API_TARGET,

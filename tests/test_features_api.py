@@ -31,7 +31,7 @@ def isolated_database(monkeypatch):
     Base.metadata.create_all(bind=test_engine)
     TestSession = sessionmaker(bind=test_engine)
 
-    features_module.CANDIDATE_RESUME_TEXT = "Python FastAPI Docker SQL React"
+    monkeypatch.setattr(features_module, "CANDIDATE_RESUME_TEXT", "Python FastAPI Docker SQL React")
 
     def override_get_db():
         db = TestSession()
@@ -40,10 +40,10 @@ def isolated_database(monkeypatch):
         finally:
             db.close()
 
-    monkeypatch.setattr(app_module, "get_db", override_get_db)
-    monkeypatch.setattr(features_module, "get_db", override_get_db)
+    overrides = app_module.app.dependency_overrides
+    monkeypatch.setitem(overrides, app_module.get_db, override_get_db)
+    monkeypatch.setitem(overrides, features_module.get_db, override_get_db)
     yield
-    Base.metadata.drop_all(bind=test_engine)
     test_engine.dispose()
 
 
